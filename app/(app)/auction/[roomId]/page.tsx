@@ -24,8 +24,7 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { ViewerActionBar, ViewerSheets, type ViewerSheetType } from '@/components/auction/ViewerPanels';
-import { AuctionLiveBids } from '@/components/auction/AuctionLiveBids';
-import { AdminTeamsPanel } from '@/components/auction/AdminTeamsPanel';
+import { AdminTeamsPanel, splitTeams } from '@/components/auction/AdminTeamsPanel';
 import { OwnerPaddle } from '@/components/auction/OwnerPaddle';
 import { IncomingRaisesTray } from '@/components/auction/IncomingRaisesTray';
 import { ConnectionStatus } from '@/components/ui/connection-status';
@@ -1244,10 +1243,13 @@ export default function AuctionPage({ params }: AuctionPageProps) {
 
       <main className={`w-full max-w-8xl mx-auto px-3 sm:px-4 lg:px-6 safe-bottom ${isConsole ? 'py-4 sm:py-6 lg:py-8 pb-20' : `flex-1 min-h-0 overflow-y-auto flex flex-col py-3 sm:py-4 ${paddle ? 'pb-80' : 'pb-28 sm:pb-32'}`}`}>
         <div className={isConsole ? 'grid gap-4 sm:gap-5 lg:gap-6 grid-cols-12' : 'w-full my-auto'}>
-          {/* Teams Panel - Only shown to admins */}
-          {isConsole && (
+          {/* Teams on both sides of the stage (auctioneer only), so every team
+              fits on screen without scrolling. */}
+          {isConsole && splitTeams(teams ?? []).map((sideTeams, i) => (
             <AdminTeamsPanel
-              teams={teams ?? []}
+              key={i === 0 ? 'left' : 'right'}
+              side={i === 0 ? 'left' : 'right'}
+              teams={sideTeams}
               soldPlayers={soldPlayers}
               currentBidTeamId={currentBidTeam?._id}
               currentPlayer={currentPlayer}
@@ -1261,11 +1263,11 @@ export default function AuctionPage({ params }: AuctionPageProps) {
               setCustomBidAmount={setCustomBidAmount}
               onBid={(teamId, amount) => handleBid(teamId as Id<"teams">, amount)}
             >
-              {auctionData.tournament?.settings.bidMode === 'confirm' && (
+              {i === 0 && auctionData.tournament?.settings.bidMode === 'confirm' && (
                 <IncomingRaisesTray auctionRoomId={auctionRoomId} />
               )}
             </AdminTeamsPanel>
-          )}
+          ))}
 
           {/* Center Stage */}
           <div className={isConsole ? 'order-1 col-span-12 lg:col-span-6 lg:order-2' : 'w-full'}>
@@ -1448,6 +1450,26 @@ export default function AuctionPage({ params }: AuctionPageProps) {
                   <BidTimerRing countdown={countdown} size="md" />
                   </div>
 
+                  {/* Base / Next / Bids (was the live feed's side panel) */}
+                  <div className="mt-3 grid grid-cols-3 gap-2 sm:gap-3" data-console-stats>
+                    <div className="bg-slate-800/60 rounded-xl p-2.5 sm:p-3 border border-slate-700 text-center">
+                      <div className="text-[10px] sm:text-xs text-slate-400 mb-0.5">Base</div>
+                      <div className="text-sm sm:text-base lg:text-lg font-semibold">
+                        {formatCurrency(currentPlayer.basePrice ?? auctionData?.tournament?.settings?.basePrice ?? 100000)}
+                      </div>
+                    </div>
+                    <div className="bg-slate-800/60 rounded-xl p-2.5 sm:p-3 border border-slate-700 text-center">
+                      <div className="text-[10px] sm:text-xs text-slate-400 mb-0.5">Next Bid</div>
+                      <div className="text-sm sm:text-base lg:text-lg font-semibold text-green-400">
+                        {formatCurrency(isFirstBid ? (currentPlayer.basePrice ?? auctionData?.tournament?.settings?.basePrice ?? 100000) : minNextBid)}
+                      </div>
+                    </div>
+                    <div className="bg-slate-800/60 rounded-xl p-2.5 sm:p-3 border border-slate-700 text-center">
+                      <div className="text-[10px] sm:text-xs text-slate-400 mb-0.5">Bids</div>
+                      <div className="text-sm sm:text-base lg:text-lg font-semibold">{auctionData?.totalBidsCount || 0}</div>
+                    </div>
+                  </div>
+
                   <GoingOnceHelper
                     visible={countdown.expired && auctionRoom.status === 'live' && !showResult}
                     hasBids={!isFirstBid}
@@ -1481,18 +1503,6 @@ export default function AuctionPage({ params }: AuctionPageProps) {
               )}
           </div>
 
-          {/* Live Feed - Side panel for admin */}
-          {isConsole ? (
-            <AuctionLiveBids
-              recentBids={recentBids}
-              teams={teams}
-              currentPlayer={currentPlayer}
-              isFirstBid={isFirstBid}
-              minNextBid={minNextBid}
-              totalBidsCount={auctionData?.totalBidsCount || 0}
-              tournamentBasePrice={auctionData.tournament?.settings.basePrice ?? 100000}
-            />
-          ) : null}
         </div>
       </main>
 

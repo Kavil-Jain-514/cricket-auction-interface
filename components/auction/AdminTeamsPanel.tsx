@@ -3,7 +3,7 @@
 import { Users, Gavel } from 'lucide-react';
 import { TeamLogo } from '@/components/ui/team-logo';
 import { AmountInput } from '@/components/ui/amount-input';
-import { formatCurrency } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 import { toast } from 'sonner';
 import { RuleStatusLine, type RuleStatus } from './RuleStatusLine';
 
@@ -34,8 +34,20 @@ export interface AdminTeamsPanelProps {
   getCustomBidAmount: (teamId: string, minBid: number) => number;
   setCustomBidAmount: (teamId: string, amount: number) => void;
   onBid: (teamId: string, amount: number) => void;
+  /**
+   * Which side of the stage this half of the teams sits on (large screens).
+   * The auctioneer's screen shows one panel each side, so every team fits
+   * without scrolling. On phones the two halves stack under the stage.
+   */
+  side?: 'left' | 'right';
   /** Rendered above the teams list (the confirm-mode raises tray). */
   children?: React.ReactNode;
+}
+
+/** The teams for the left and right panels: the first half (and an odd one out) left. */
+export function splitTeams<T>(teams: readonly T[]): [T[], T[]] {
+  const half = Math.ceil(teams.length / 2);
+  return [teams.slice(0, half), teams.slice(half)];
 }
 
 export function AdminTeamsPanel({
@@ -52,12 +64,24 @@ export function AdminTeamsPanel({
   getCustomBidAmount,
   setCustomBidAmount,
   onBid,
+  side = 'left',
   children,
 }: AdminTeamsPanelProps) {
   return (
-    <aside className="col-span-12 lg:col-span-3 order-2 lg:order-2">
+    <aside
+      data-teams-side={side}
+      className={cn('col-span-12 lg:col-span-3', side === 'left' ? 'order-2 lg:order-1' : 'order-3 lg:order-3')}
+    >
       {children}
-      <h3 className="text-base sm:text-lg font-semibold flex items-center gap-2 mb-3 sm:mb-4">
+      {/* The right half keeps the heading's space on large screens so both
+          lists line up, and drops it on phones, where it follows the left half. */}
+      <h3
+        className={cn(
+          'text-base sm:text-lg font-semibold items-center gap-2 mb-3 sm:mb-4',
+          side === 'left' ? 'flex' : 'hidden lg:flex lg:invisible',
+        )}
+        aria-hidden={side === 'right' || undefined}
+      >
         <Users className="w-4 h-4 sm:w-5 sm:h-5" />
         Teams
       </h3>
@@ -79,6 +103,11 @@ export function AdminTeamsPanel({
           // Check if bid exceeds max allowed for squad completion
           const maxAllowedBid = team.maxAllowedBid ?? team.purseRemaining;
           const exceedsMaxAllowed = customAmount > maxAllowedBid;
+          // The most this team may bid for the current player (squad reserve
+          // and purse, from the roster), shown up front so the auctioneer
+          // knows before taking a bid. Hidden when the team can't bid anyway.
+          const showMaxBid = !!currentPlayer && !hasReachedMaxPlayers && !team.ruleBlock;
+          const maxBelowNextBid = maxAllowedBid < minBidForTeam;
 
           const isValidBid =
             customAmount >= minBidForTeam &&
@@ -154,6 +183,18 @@ export function AdminTeamsPanel({
               <RuleStatusLine status={team.ruleStatus} className="mb-2" />
               {team.ruleBlock && currentPlayer && !hasReachedMaxPlayers && (
                 <p className="text-[10px] text-red-400 mb-1">{team.ruleBlock}</p>
+              )}
+
+              {showMaxBid && (
+                <p data-max-bid className="mb-1.5 flex items-baseline justify-between gap-1 text-[11px] sm:text-xs">
+                  <span className="text-slate-400">Max bid</span>
+                  <span className={cn('font-bold tabular-nums', maxBelowNextBid ? 'text-red-400' : 'text-emerald-400')}>
+                    {formatCurrency(maxAllowedBid)}
+                  </span>
+                </p>
+              )}
+              {showMaxBid && maxBelowNextBid && (
+                <p className="text-[10px] text-red-400 mb-1">Below the next bid of {formatCurrency(minBidForTeam)}</p>
               )}
 
               {/* Custom Bid Input */}
