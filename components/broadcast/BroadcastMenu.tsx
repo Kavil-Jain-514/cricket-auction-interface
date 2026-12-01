@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/native-select';
 import { overlayUrl, type OverlayTheme } from '@/lib/overlayParams';
+import { openBroadcastWindow } from '@/lib/broadcastWindow';
 
 interface BroadcastMenuProps {
   auctionRoomId: string;
@@ -87,14 +88,13 @@ export function BroadcastMenu({ auctionRoomId }: BroadcastMenuProps) {
                   <Button size="sm" variant="secondary" onClick={copy}>
                     <Copy className="w-4 h-4" /> Copy URL
                   </Button>
-                  <a
-                    href={url()}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-sm border border-slate-600 hover:bg-slate-800"
+                  <button
+                    type="button"
+                    onClick={() => openBroadcastWindow(url())}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-sm border border-slate-600 hover:bg-slate-800 cursor-pointer"
                   >
                     <ExternalLink className="w-4 h-4" /> Preview
-                  </a>
+                  </button>
                 </div>
               </div>
               <p className="text-xs text-slate-400 mb-2">Large player photo and bid. A Teams button shows every team’s players and purse full screen.</p>
