@@ -160,6 +160,23 @@ describe("groupDraws.runDraw", () => {
   });
 });
 
+describe("groupDraws after the auction is completed", () => {
+  test("a draw can be run, re-shuffled and locked", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, 6);
+    await t.run((ctx) => ctx.db.patch(tournamentId, { status: "completed" }));
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+
+    await asAdmin.mutation(api.groupDraws.runDraw, { tournamentId, numGroups: 2 });
+    await asAdmin.mutation(api.groupDraws.runDraw, { tournamentId, numGroups: 3 });
+    await asAdmin.mutation(api.groupDraws.lockDraw, { tournamentId });
+
+    const draw = await asAdmin.query(api.groupDraws.getByTournament, { tournamentId });
+    expect(draw).toMatchObject({ status: "locked", numGroups: 3 });
+    expect(draw!.assignments).toHaveLength(6);
+  });
+});
+
 describe("groupDraws.resetDraw", () => {
   test("deletes the draw, even when locked", async () => {
     const t = convexTest(schema, modules);
