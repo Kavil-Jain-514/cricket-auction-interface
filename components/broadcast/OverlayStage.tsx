@@ -68,7 +68,6 @@ export interface OverlayView extends OverlayParams {
   currentBid: number;
   isFirstBid: boolean;
   leadingTeam: { name: string; logoUrl?: string; colorPrimary: string } | null;
-  ticker: Array<{ id: string; teamName: string; teamColor: string; amount: number }>;
   teams: OverlayTeam[];
   /** Squad size, for the teams panel's "players bought" count. */
   maxPlayersPerTeam?: number;
@@ -128,11 +127,11 @@ export function OverlayStage(view: OverlayView) {
       className={`relative flex flex-col ${view.safe ? SAFE_PADDING : DEFAULT_PADDING}`}
       style={{ width: '100%', height: '100%' }}
     >
-      {/* Logo | timer (full mode: above the card) | Teams */}
+      {/* Logo | timer (above the card) | Teams */}
       <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-4">
         <Branding view={view} />
         <div className="col-start-2 self-center" data-header-timer>
-          {view.mode === 'full' && view.player && <Ring countdown={view.countdown} size="lg" />}
+          {view.player && <Ring countdown={view.countdown} />}
         </div>
         {view.teams.length > 0 && (
           <button
@@ -146,7 +145,7 @@ export function OverlayStage(view: OverlayView) {
         )}
       </div>
       <div className="flex-1 min-h-0 flex flex-col justify-end">
-        {view.mode === 'full' ? <FullLayout view={view} /> : <LowerThird view={view} />}
+        <FullLayout view={view} />
       </div>
       <Footer view={view} />
       {teamsOpen && <TeamsPanel view={view} onClose={() => setTeamsOpen(false)} />}
@@ -172,8 +171,7 @@ function Footer({ view }: { view: OverlayView }) {
 
 /**
  * The console's "Auction Complete" data (AuctionCompleteScreen) laid out to fit
- * the stage: a stream can't scroll or click, so there are no actions. Full
- * screen in both modes.
+ * the stage: a stream can't scroll or click, so there are no actions.
  */
 function CompleteScreen({ view }: { view: OverlayView }) {
   const t = THEMES[view.theme];
@@ -357,12 +355,12 @@ function SponsorStrip({ view }: { view: OverlayView }) {
   );
 }
 
-function Ring({ countdown, size }: { countdown: BidCountdown; size: 'md' | 'lg' }) {
+function Ring({ countdown }: { countdown: BidCountdown }) {
   if (!countdown.enabled) return null;
   // Dark disc behind the ring so its white digits read on either theme.
   return (
     <div className="rounded-full bg-slate-900/90 p-1.5 shrink-0">
-      <BidTimerRing countdown={countdown} size={size} />
+      <BidTimerRing countdown={countdown} size="lg" />
     </div>
   );
 }
@@ -395,27 +393,6 @@ function LeadingTeam({ view }: { view: OverlayView }) {
   );
 }
 
-function Ticker({ view }: { view: OverlayView }) {
-  const t = THEMES[view.theme];
-  if (view.ticker.length === 0) return null;
-  return (
-    <ol className="flex flex-col gap-2 w-80" aria-label="Recent bids">
-      {view.ticker.map((bid, i) => (
-        <li
-          key={bid.id}
-          className={`flex items-center justify-between gap-3 rounded-lg px-4 py-2 text-xl ${t.chip} ${i === 0 ? 'font-bold' : `opacity-70 ${t.muted}`}`}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: bid.teamColor }} />
-            <span className="truncate">{bid.teamName}</span>
-          </span>
-          <span className="tabular-nums">{formatCurrency(bid.amount)}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 function PlayerChips({ view }: { view: OverlayView }) {
   const t = THEMES[view.theme];
   // A couple shows both members under the chips (CoupleDetails) instead.
@@ -445,28 +422,6 @@ function StatusCard({ view, text }: { view: OverlayView; text: string }) {
 function idleText(status: string): string | null {
   if (status === 'waiting') return 'Auction starting soon';
   return null;
-}
-
-function LowerThird({ view }: { view: OverlayView }) {
-  const t = THEMES[view.theme];
-  if (!view.player) {
-    const text = idleText(view.status);
-    return text ? <StatusCard view={view} text={text} /> : null;
-  }
-  return (
-    <div className={`flex items-center gap-8 rounded-3xl p-6 ${t.panel}`} data-lower-third>
-      <PlayerAvatar name={view.player.name} photoUrl={view.player.photoUrl} size="2xl" priority className="rounded-2xl w-56! h-56!" />
-      <div className="flex-1 min-w-0 flex flex-col gap-4">
-        <h1 className="text-6xl font-extrabold leading-none truncate">{view.player.name}</h1>
-        <PlayerChips view={view} />
-        <CoupleDetails player={view.player} compact className="text-2xl" />
-        <LeadingTeam view={view} />
-      </div>
-      <BidBlock view={view} />
-      <Ticker view={view} />
-      <Ring countdown={view.countdown} size="lg" />
-    </div>
-  );
 }
 
 function FullLayout({ view }: { view: OverlayView }) {

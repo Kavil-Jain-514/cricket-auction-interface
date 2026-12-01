@@ -55,7 +55,7 @@ export const FEATURES: Feature[] = [
   {
     // app/(app)/auction/[roomId]/overlay
     title: "Projector view and broadcast overlay",
-    body: "A full-screen view for the venue projector, plus a transparent overlay for OBS or vMix in lower-third or full-screen layouts.",
+    body: "A full-screen view for the venue projector, plus a transparent overlay for OBS or vMix.",
   },
   {
     // components/players/PlayerImport.tsx, app/(app)/register

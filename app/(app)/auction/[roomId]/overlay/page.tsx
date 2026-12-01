@@ -12,7 +12,7 @@ interface OverlayPageProps {
 
 /**
  * Public broadcast overlay: add as an OBS / vMix Browser Source at 1920x1080.
- * ?mode=lower-third|full&theme=dark|light&safe=1
+ * ?theme=dark|light&safe=1
  */
 export default function OverlayPage({ params, searchParams }: OverlayPageProps) {
   const { roomId } = use(params);
