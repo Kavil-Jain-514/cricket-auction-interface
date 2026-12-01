@@ -89,7 +89,7 @@ describe("BroadcastOverlay — no session", () => {
   test("mounts while data is loading", () => {
     queryResults.clear();
     const html = renderToString(
-      <BroadcastOverlay roomId="room1" mode="lower-third" theme="dark" safe={false} />,
+      <BroadcastOverlay roomId="room1" theme="dark" safe={false} />,
     );
     expect(html).toContain("data-broadcast-overlay");
   });
@@ -97,17 +97,17 @@ describe("BroadcastOverlay — no session", () => {
   test("mounts with live data: branding and footer, player held until the photo loads", () => {
     setData();
     const html = renderToString(
-      <BroadcastOverlay roomId="room1" mode="lower-third" theme="dark" safe={false} />,
+      <BroadcastOverlay roomId="room1" theme="dark" safe={false} />,
     );
     expect(html).toContain("Hosted by Sunrise CC");
     // Effects never run on the server, so the photo preload hasn't finished.
-    expect(html).not.toContain("data-lower-third");
+    expect(html).not.toContain("Virat Kohli");
   });
 
   test("shows the organisation logo and sponsors from tournaments:getBranding", () => {
     setData();
     const html = renderToString(
-      <BroadcastOverlay roomId="room1" mode="lower-third" theme="dark" safe={false} />,
+      <BroadcastOverlay roomId="room1" theme="dark" safe={false} />,
     );
     expect(html).toContain("data-org-logo");
     expect(html).toContain("data-sponsor-strip");
@@ -115,10 +115,10 @@ describe("BroadcastOverlay — no session", () => {
     expect(html).toContain("Sunrise Bakery");
   });
 
-  test("full mode keeps team purses behind the Teams button, not on screen", () => {
+  test("keeps team purses behind the Teams button, not on screen", () => {
     setData();
     const html = renderToString(
-      <BroadcastOverlay roomId="room1" mode="full" theme="light" safe />,
+      <BroadcastOverlay roomId="room1" theme="light" safe />,
     );
     expect(html).toContain("data-teams-button");
     expect(html).not.toContain("data-teams-panel");
@@ -127,7 +127,6 @@ describe("BroadcastOverlay — no session", () => {
 });
 
 const stageView: OverlayView = {
-  mode: "lower-third",
   theme: "dark",
   safe: false,
   tournament: { name: "Test Cup", footerText: "Hosted by Sunrise CC" },
@@ -137,39 +136,25 @@ const stageView: OverlayView = {
   currentBid: 150_000,
   isFirstBid: false,
   leadingTeam: { name: "Mumbai Mavericks", colorPrimary: "#1d4ed8" },
-  ticker: [
-    { id: "b2", teamName: "Mumbai Mavericks", teamColor: "#1d4ed8", amount: 150_000 },
-    { id: "b1", teamName: "Delhi Dynamos", teamColor: "#dc2626", amount: 125_000 },
-  ],
   teams: [],
   countdown: { enabled: true, secondsLeft: 8, fraction: 0.27, tone: "amber", paused: false, expired: false },
+  soldPlayers: [],
+  stats: { total: 0, sold: 0, unsold: 0 },
 };
 
 const twoTeams = roster.teams;
 
 describe("OverlayStage — layouts", () => {
-  test("lower-third: player, base, bid, leading team, ticker, timer", () => {
+  test("player, base, bid and leading team, with every detail", () => {
     const html = renderToString(<OverlayStage {...stageView} />);
-    expect(html).toContain("data-lower-third");
-    expect(html).toContain("Virat Kohli");
-    expect(html).toContain("Base ₹1.00L");
-    expect(html).toContain("₹1.50L");
-    expect(html).toContain("Delhi Dynamos");
-    expect(html).toContain('role="timer"');
+    for (const text of ["data-full-layout", "Virat Kohli", "Base ₹1.00L", "₹1.50L", "Mumbai Mavericks", "#<!-- -->18", "Right-handed", "36 yrs"]) {
+      expect(html).toContain(text);
+    }
     expect(html).not.toContain("data-teams-button"); // no teams in this view
   });
 
-  test("player number, hand and age show with the other details in both layouts", () => {
-    for (const mode of ["lower-third", "full"] as const) {
-      const html = renderToString(<OverlayStage {...stageView} mode={mode} />);
-      expect(html).toContain("#<!-- -->18");
-      expect(html).toContain("Right-handed");
-      expect(html).toContain("36 yrs");
-    }
-  });
-
   test("full layout: photo and details split the card in half, timer above the card", () => {
-    const html = renderToString(<OverlayStage {...stageView} mode="full" />);
+    const html = renderToString(<OverlayStage {...stageView} />);
     expect(html).toContain("grid-cols-2");
     expect(html).toContain("w-full! h-full!");
     // The ring renders in the header slot, before the card and its details.
@@ -179,13 +164,8 @@ describe("OverlayStage — layouts", () => {
     expect(html.split('role="timer"')).toHaveLength(2); // exactly one ring
   });
 
-  test("lower third keeps its timer inside the card", () => {
-    const html = renderToString(<OverlayStage {...stageView} />);
-    expect(html.indexOf('role="timer"')).toBeGreaterThan(html.indexOf("data-lower-third"));
-  });
-
   test("full layout: no team strip, Teams button when there are teams", () => {
-    const html = renderToString(<OverlayStage {...stageView} mode="full" teams={twoTeams} />);
+    const html = renderToString(<OverlayStage {...stageView} teams={twoTeams} />);
     expect(html).toContain("data-full-layout");
     expect(html).toContain("data-teams-button");
     expect(html).not.toContain("Delhi Dynamos · "); // teams stay hidden until asked for
@@ -194,7 +174,7 @@ describe("OverlayStage — layouts", () => {
 
   test("teams panel: every team with players bought and purse left", () => {
     const html = renderToString(
-      <TeamsPanel view={{ ...stageView, mode: "full", teams: twoTeams, maxPlayersPerTeam: 15 }} onClose={() => {}} />,
+      <TeamsPanel view={{ ...stageView, teams: twoTeams, maxPlayersPerTeam: 15 }} onClose={() => {}} />,
     );
     expect(html).toContain("data-teams-panel");
     expect(html).toContain("Test Cup · Teams");
@@ -246,7 +226,7 @@ describe("BroadcastOverlay — connection (AUDIT 2026-10 P1-13)", () => {
     connection.kind = "reconnecting";
     try {
       const html = renderToString(
-        <BroadcastOverlay roomId="room1" mode="full" theme="dark" safe={false} />,
+        <BroadcastOverlay roomId="room1" theme="dark" safe={false} />,
       );
       expect(html).toContain("data-broadcast-overlay");
       expect(html).not.toContain("data-teams-button");
@@ -320,14 +300,14 @@ describe("player photos keep the face in frame", () => {
   const DRIVE_PHOTO = "https://lh3.googleusercontent.com/d/vk";
   const withPhoto = (photoUrl: string): OverlayView => ({ ...stageView, player: { ...stageView.player!, photoUrl } });
 
-  test.each(["lower-third", "full"] as const)("%s: a Cloudinary photo is cropped around the face", (mode) => {
-    const html = renderToString(<OverlayStage {...withPhoto(CLOUD_PHOTO)} mode={mode} />);
+  test("a Cloudinary photo is cropped around the face", () => {
+    const html = renderToString(<OverlayStage {...withPhoto(CLOUD_PHOTO)} />);
     expect(html).toContain("/upload/c_fill,g_auto:faces,ar_1:1,");
     expect(html).not.toContain('data-photo-fit="whole"');
   });
 
-  test.each(["lower-third", "full"] as const)("%s: a Drive photo is shown whole over a blurred copy", (mode) => {
-    const html = renderToString(<OverlayStage {...withPhoto(DRIVE_PHOTO)} mode={mode} />);
+  test("a Drive photo is shown whole over a blurred copy", () => {
+    const html = renderToString(<OverlayStage {...withPhoto(DRIVE_PHOTO)} />);
     expect(html).toContain('data-photo-fit="whole"');
     expect(html).toContain("object-contain");
     expect(html).toContain("blur-2xl");
@@ -338,5 +318,37 @@ describe("player photos keep the face in frame", () => {
       <OverlayResult sold playerName="Virat Kohli" playerPhotoUrl={CLOUD_PHOTO} teamName="Mumbai Mavericks" amount={150_000} />,
     );
     expect(html).toContain("g_auto:faces");
+  });
+});
+
+describe("BroadcastOverlay: auction completed", () => {
+  const completedData = () => {
+    setData();
+    queryResults.set("getLiveAuction", {
+      ...live,
+      auctionRoom: { ...live.auctionRoom, status: "completed", currentPlayerId: undefined },
+    });
+    queryResults.set("getAuctionRoster", {
+      ...roster,
+      currentPlayer: null,
+      soldPlayers: [
+        { _id: "s1", name: "Rohit Sharma", role: "Batter", soldPrice: 150_000, teamId: "teamA" },
+        { _id: "s2", name: "Jasprit Bumrah", role: "Bowler", soldPrice: 300_000, teamId: "teamB" },
+      ],
+      stats: { total: 3, pending: 0, sold: 2, unsold: 1, inAuction: 0 },
+    });
+  };
+
+  test("shows the summary with no buttons", () => {
+    completedData();
+    const html = renderToString(<BroadcastOverlay roomId="room1" theme="dark" safe={false} />);
+
+    for (const text of ["Auction Complete", "Players Sold", "Unsold", "Total Players", "Top 10 Buys", "Team Spending", "Mumbai Mavericks", "Delhi Dynamos"]) {
+      expect(html).toContain(text);
+    }
+    // Highest price first.
+    expect(html.indexOf("Jasprit Bumrah")).toBeLessThan(html.indexOf("Rohit Sharma"));
+    expect(html).toContain("Hosted by Sunrise CC");
+    expect(html).not.toContain("<button");
   });
 });

@@ -39,9 +39,6 @@ export const runDraw = mutation({
 
     const tournament = await ctx.db.get(args.tournamentId);
     if (!tournament) throw new ConvexError("Tournament not found");
-    if (tournament.status === "completed") {
-      throw new ConvexError("Cannot run a group draw after tournament is completed");
-    }
 
     const teams = await ctx.db
       .query("teams")

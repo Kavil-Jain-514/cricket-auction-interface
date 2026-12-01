@@ -500,6 +500,8 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
           <div className="mt-4 mb-4 bg-purple-600/10 border border-purple-600/30 rounded-lg p-4">
             <p className="text-sm text-purple-400">
               ✓ Tournament completed. Editing is disabled for completed tournaments.
+              {canRunAuction && auctionRooms && auctionRooms.length > 0 &&
+                ' To correct a sale, open View Results and choose Manage Players.'}
             </p>
           </div>
         )}
