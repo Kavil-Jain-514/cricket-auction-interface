@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Navbar } from '@/components/layout/Navbar';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/lib/utils';
+import { openBroadcastWindow } from '@/lib/broadcastWindow';
 import { useTournamentRole } from '@/hooks/useTournamentRole';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { GroupDrawSetup } from '@/components/groups/GroupDrawSetup';
@@ -64,15 +65,8 @@ export default function GroupsPage({ params }: { params: Promise<{ id: string }>
     await startDraw(draw.numGroups);
   };
 
-  const copyBroadcastLink = async () => {
-    const url = `${window.location.origin}/draw/${tournamentId}/overlay`;
-    try {
-      await navigator.clipboard.writeText(url);
-      toast.success('Broadcast link copied. Add it as a Browser Source in OBS or vMix.');
-    } catch {
-      toast.error(`Could not copy. Open ${url}`);
-    }
-  };
+  const openBroadcast = () =>
+    openBroadcastWindow(`${window.location.origin}/draw/${tournamentId}/overlay`);
 
   const handleLock = async () => {
     if (!(await confirm({
@@ -140,12 +134,12 @@ export default function GroupsPage({ params }: { params: Promise<{ id: string }>
               {canManage && (
                 <Button
                   variant="outline"
-                  onClick={copyBroadcastLink}
-                  title="Copy the broadcast link for this group draw"
+                  onClick={openBroadcast}
+                  title="Open the broadcast in a new window"
                   className="border-red-500/50 text-red-400 hover:bg-red-500/10 hover:text-red-300 h-11 px-4 text-sm"
                 >
                   <Radio className="w-4 h-4 mr-2" />
-                  Broadcast link
+                  Broadcast
                 </Button>
               )}
 
