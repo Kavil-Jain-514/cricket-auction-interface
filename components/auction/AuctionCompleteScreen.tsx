@@ -1,6 +1,6 @@
 "use client";
 
-import { Trophy, Crown, Star, Medal, TrendingUp } from 'lucide-react';
+import { Trophy, Crown, Star, Medal, TrendingUp, Settings2 } from 'lucide-react';
 import { ImgWithFallback } from '@/components/ui/img-with-fallback';
 import { formatCurrency, getRoleDisplay } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -42,6 +42,8 @@ interface AuctionCompleteScreenProps {
   };
   /** Shows "Export results (.xlsx)". */
   isAdmin?: boolean;
+  /** Shows "Manage Players". Pass it only to whoever runs the auction. */
+  onManagePlayers?: () => void;
 }
 
 export function AuctionCompleteScreen({
@@ -52,6 +54,7 @@ export function AuctionCompleteScreen({
   teams,
   stats,
   isAdmin = false,
+  onManagePlayers,
 }: AuctionCompleteScreenProps) {
   // Get top 10 buys sorted by price
   const top10Buys = [...soldPlayers]
@@ -248,6 +251,17 @@ export function AuctionCompleteScreen({
           <div
             className="flex flex-wrap justify-center gap-4 mt-8"
           >
+            {onManagePlayers && (
+              <Button
+                size="lg"
+                variant="outline"
+                onClick={onManagePlayers}
+                className="border-purple-500/50 bg-slate-800 text-purple-300 hover:bg-purple-500/10 hover:text-purple-200"
+              >
+                <Settings2 className="w-5 h-5 mr-2" />
+                Manage Players
+              </Button>
+            )}
             {tournamentId && (
               <ShareResultsButton
                 tournamentId={tournamentId}
