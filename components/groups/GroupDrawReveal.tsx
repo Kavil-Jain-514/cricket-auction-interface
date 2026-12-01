@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import { FastForward, PartyPopper, ArrowRight, Sparkles } from 'lucide-react';
@@ -8,7 +8,7 @@ import { Doc, Id } from '@/convex/_generated/dataModel';
 import { Button } from '@/components/ui/button';
 import { TeamLogo } from '@/components/ui/team-logo';
 import { cn } from '@/lib/utils';
-import { fisherYatesShuffle } from '@/lib/groupDraw';
+import { revealOrder as revealOrderFor } from '@/lib/groupDraw';
 
 type Assignment = Doc<"groupDraws">["assignments"][number];
 
@@ -16,8 +16,16 @@ interface GroupDrawRevealProps {
   /** The already-decided, persisted draw result. The animation only presents it. */
   assignments: Assignment[];
   teamsById: Map<Id<"teams">, Doc<"teams">>;
-  onComplete: () => void;
+  onComplete?: () => void;
+  /** Broadcast overlay: no buttons, and the whole draw scaled to fit the screen. */
+  broadcast?: boolean;
+  /** Show the finished groups without playing the ceremony. */
+  startDone?: boolean;
+  title?: string;
 }
+
+/** Width the ceremony is laid out at before the broadcast scales it (max-w-6xl). */
+const BROADCAST_WIDTH = 1152;
 
 // Ceremony timing (ms)
 const INTRO_MS = 1400; // opening shuffle
@@ -41,9 +49,9 @@ function groupAccent(group: string): string {
  * ceremony reveals it in a random *team* order: each team is spotlighted on its
  * own, then dramatically assigned to its group. Skipping jumps to the end.
  */
-export function GroupDrawReveal({ assignments, teamsById, onComplete }: GroupDrawRevealProps) {
+export function GroupDrawReveal({ assignments, teamsById, onComplete, broadcast = false, startDone = false, title }: GroupDrawRevealProps) {
   const reduceMotion = useReducedMotion();
-  const [phase, setPhase] = useState<Phase>('intro');
+  const [phase, setPhase] = useState<Phase>(startDone ? 'done' : 'intro');
   const [sub, setSub] = useState<Sub>('spin');
   const [step, setStep] = useState(0); // index into revealOrder
   const [cycleIdx, setCycleIdx] = useState(0);
@@ -54,10 +62,8 @@ export function GroupDrawReveal({ assignments, teamsById, onComplete }: GroupDra
   // Random order in which teams get drawn (indices into `assignments`). The
   // outcome is unchanged — only the reveal sequence is shuffled — so groups
   // fill in unpredictably, which is what makes it exciting to watch.
-  const revealOrder = useMemo(
-    () => fisherYatesShuffle(assignments.map((_, i) => i)),
-    [assignments],
-  );
+  const revealOrder = useMemo(() => revealOrderFor(assignments), [assignments]);
+  const { ref: fitRef, scale } = useFitScale(broadcast);
 
   const cycleNames = useMemo(
     () => assignments.map((a) => teamName(a.teamId)),
@@ -156,10 +162,10 @@ export function GroupDrawReveal({ assignments, teamsById, onComplete }: GroupDra
 
   // Final celebration.
   useEffect(() => {
-    if (phase !== 'done' || reduceMotion) return;
+    if (phase !== 'done' || reduceMotion || startDone) return;
     confetti({ particleCount: 140, spread: 90, origin: { x: 0.2, y: 0.6 } });
     confetti({ particleCount: 140, spread: 90, origin: { x: 0.8, y: 0.6 } });
-  }, [phase, reduceMotion]);
+  }, [phase, reduceMotion, startDone]);
 
   const handleSkip = () => {
     setRevealed(new Set(assignments.map((_, i) => i)));
@@ -181,7 +187,10 @@ export function GroupDrawReveal({ assignments, teamsById, onComplete }: GroupDra
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      className="fixed inset-0 z-100 bg-linear-to-br from-slate-950 via-indigo-950 to-slate-950 overflow-y-auto"
+      className={cn(
+        'fixed inset-0 z-100 bg-linear-to-br from-slate-950 via-indigo-950 to-slate-950',
+        broadcast ? 'overflow-hidden' : 'overflow-y-auto',
+      )}
     >
       {/* Ambient glow */}
       {!reduceMotion && (
@@ -199,11 +208,19 @@ export function GroupDrawReveal({ assignments, teamsById, onComplete }: GroupDra
         </div>
       )}
 
-      <div className="relative max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10 min-h-full flex flex-col">
+      <div
+        ref={fitRef}
+        className={cn(
+          'max-w-6xl px-4 sm:px-6 py-6 sm:py-10 flex flex-col',
+          broadcast ? 'absolute left-1/2 top-1/2' : 'relative mx-auto min-h-full',
+        )}
+        style={broadcast ? { width: BROADCAST_WIDTH, transform: `translate(-50%, -50%) scale(${scale})` } : undefined}
+      >
         {/* Header */}
         <div className="flex items-center justify-between mb-6 sm:mb-8">
           <h1 className="text-xl sm:text-3xl font-bold text-white">
-            {phase === 'done' ? 'Draw Complete!' : 'Group Draw'}
+            {title ? `${title} · ` : ''}
+            {phase === 'done' && !startDone ? 'Draw Complete!' : 'Group Draw'}
           </h1>
           <div className="flex items-center gap-3">
             {phase === 'pick' && (
@@ -211,7 +228,7 @@ export function GroupDrawReveal({ assignments, teamsById, onComplete }: GroupDra
                 Team {step + 1} of {assignments.length}
               </span>
             )}
-            {phase !== 'done' && (
+            {phase !== 'done' && !broadcast && (
               <Button
                 variant="outline"
                 size="sm"
@@ -435,13 +452,38 @@ export function GroupDrawReveal({ assignments, teamsById, onComplete }: GroupDra
                 <PartyPopper className="w-5 h-5 text-yellow-400" />
                 All {assignments.length} teams have been allotted to their groups.
               </p>
-              <Button onClick={onComplete} className="h-11 px-6">
-                View Groups
-              </Button>
+              {!broadcast && (
+                <Button onClick={onComplete} className="h-11 px-6">
+                  View Groups
+                </Button>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
       </div>
     </motion.div>
   );
+}
+
+/** The scale at which the ceremony fits the window, kept current as it grows. */
+function useFitScale(enabled: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    const el = ref.current;
+    if (!enabled || !el) return;
+    const update = () => {
+      const next = Math.min(window.innerWidth / BROADCAST_WIDTH, window.innerHeight / el.offsetHeight);
+      if (next > 0 && Number.isFinite(next)) setScale(next);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    window.addEventListener('resize', update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [enabled]);
+  return { ref, scale };
 }

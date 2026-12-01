@@ -8,14 +8,14 @@ import { Screenshot } from "@/components/marketing/Screenshot";
 export const metadata: Metadata = {
   title: "Broadcast Overlay for OBS and vMix Cricket Auction Streams",
   description:
-    "Stream your cricket auction: Bid11Pro's transparent overlay drops into OBS or vMix as a browser source, with lower-third and full-screen layouts.",
+    "Stream your cricket auction: Bid11Pro's transparent overlay drops into OBS or vMix as a browser source, with a full-screen layout.",
   alternates: { canonical: "/broadcast" },
 };
 
 const STEPS = [
   "Open your auction and copy the overlay link from the broadcast menu.",
   "In OBS or vMix, add a Browser Source with that link at 1920×1080.",
-  "Pick the lower-third or full-screen layout, dark or light, and turn on title-safe margins if your stream needs them.",
+  "Pick dark or light, and turn on title-safe margins if your stream needs them.",
   "The overlay is transparent and updates live with every bid. It needs no sign-in on the streaming PC.",
 ];
 

@@ -5,7 +5,7 @@ import { useQuery, useMutation } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { Id } from '@/convex/_generated/dataModel';
 import Link from 'next/link';
-import { ArrowLeft, Eye, Layers, Lock, RotateCcw, Shuffle, Trash2 } from 'lucide-react';
+import { ArrowLeft, Eye, Layers, Lock, Radio, RotateCcw, Shuffle, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Navbar } from '@/components/layout/Navbar';
 import { toast } from 'sonner';
@@ -62,6 +62,16 @@ export default function GroupsPage({ params }: { params: Promise<{ id: string }>
       return;
     }
     await startDraw(draw.numGroups);
+  };
+
+  const copyBroadcastLink = async () => {
+    const url = `${window.location.origin}/draw/${tournamentId}/overlay`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success('Broadcast link copied. Add it as a Browser Source in OBS or vMix.');
+    } catch {
+      toast.error(`Could not copy. Open ${url}`);
+    }
   };
 
   const handleLock = async () => {
@@ -126,17 +136,26 @@ export default function GroupsPage({ params }: { params: Promise<{ id: string }>
                 </div>
               )}
 
-              {/* Admin actions on an existing draw. Re-shuffle re-runs runDraw,
-                  which the backend always rejects once the tournament is
-                  completed — gate it here too so it doesn't sit clickable
-                  next to Lock/Reset (which have no such restriction). */}
+              {/* Public overlay of the draw, for a stream or projector. */}
+              {canManage && (
+                <Button
+                  variant="outline"
+                  onClick={copyBroadcastLink}
+                  title="Copy the broadcast link for this group draw"
+                  className="border-red-500/50 text-red-400 hover:bg-red-500/10 hover:text-red-300 h-11 px-4 text-sm"
+                >
+                  <Radio className="w-4 h-4 mr-2" />
+                  Broadcast link
+                </Button>
+              )}
+
+              {/* Admin actions on an existing draw. */}
               {canManage && draw && draw.status === 'drawn' && (
                 <>
                   <Button
                     variant="outline"
                     onClick={handleReshuffle}
-                    disabled={running || tournament?.status === 'completed'}
-                    title={tournament?.status === 'completed' ? 'Cannot re-shuffle after the tournament is completed' : undefined}
+                    disabled={running}
                     className="border-orange-600 text-orange-500 hover:bg-orange-600 hover:text-white h-11 px-4 text-sm"
                   >
                     <RotateCcw className="w-4 h-4 mr-2" />
@@ -185,14 +204,6 @@ export default function GroupsPage({ params }: { params: Promise<{ id: string }>
               locked={draw.status === 'locked'}
             />
           </>
-        ) : canManage && tournament?.status === 'completed' ? (
-          <div className="text-center py-16 sm:py-20 px-4">
-            <Shuffle className="w-16 h-16 sm:w-20 sm:h-20 mx-auto mb-4 text-slate-700" />
-            <h3 className="text-lg sm:text-xl font-semibold mb-2">Tournament Completed</h3>
-            <p className="text-slate-400 text-sm sm:text-base">
-              A group draw can no longer be run — this tournament is already completed.
-            </p>
-          </div>
         ) : canManage ? (
           teams && teams.length > 0 ? (
             <GroupDrawSetup teamCount={teams.length} onRun={startDraw} running={running} />

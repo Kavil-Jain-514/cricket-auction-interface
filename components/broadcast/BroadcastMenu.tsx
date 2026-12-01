@@ -6,30 +6,24 @@ import { Radio, Copy, ExternalLink, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/native-select';
-import { OVERLAY_MODES, overlayUrl, type OverlayMode, type OverlayTheme } from '@/lib/overlayParams';
-
-const MODE_LABELS: Record<OverlayMode, { title: string; hint: string }> = {
-  'lower-third': { title: 'Lower third', hint: 'Player, current bid, last 3 bids and timer along the bottom.' },
-  full: { title: 'Full screen', hint: 'Large player photo and bid. A Teams button shows every team’s players and purse full screen.' },
-};
+import { overlayUrl, type OverlayTheme } from '@/lib/overlayParams';
 
 interface BroadcastMenuProps {
   auctionRoomId: string;
 }
 
-/** Console button + panel with copyable OBS / vMix Browser Source URLs. */
+/** Console button + panel with the copyable OBS / vMix Browser Source URL. */
 export function BroadcastMenu({ auctionRoomId }: BroadcastMenuProps) {
   const [open, setOpen] = useState(false);
   const [theme, setTheme] = useState<OverlayTheme>('dark');
   const [safe, setSafe] = useState(false);
 
-  const urlFor = (mode: OverlayMode) =>
-    overlayUrl(window.location.origin, auctionRoomId, { mode, theme, safe });
+  const url = () => overlayUrl(window.location.origin, auctionRoomId, { theme, safe });
 
-  const copy = async (mode: OverlayMode) => {
+  const copy = async () => {
     try {
-      await navigator.clipboard.writeText(urlFor(mode));
-      toast.success(`${MODE_LABELS[mode].title} URL copied`);
+      await navigator.clipboard.writeText(url());
+      toast.success('Overlay URL copied');
     } catch {
       toast.error('Could not copy — select the URL and copy it manually');
     }
@@ -42,7 +36,7 @@ export function BroadcastMenu({ auctionRoomId }: BroadcastMenuProps) {
         variant="outline"
         size="lg"
         className="border-red-500/50 text-red-400 hover:bg-red-500/10 hover:text-red-300 h-10 sm:h-11 px-2.5 sm:px-4 text-sm touch-target"
-        title="Broadcast overlay URLs for OBS / vMix"
+        title="Broadcast overlay URL for OBS / vMix"
       >
         <Radio className="w-4 h-4 sm:w-5 sm:h-5 sm:mr-2" />
         <span className="hidden sm:inline">Broadcast</span>
@@ -86,35 +80,31 @@ export function BroadcastMenu({ auctionRoomId }: BroadcastMenuProps) {
               </label>
             </div>
 
-            <div className="space-y-3 mb-6">
-              {OVERLAY_MODES.map((mode) => (
-                <div key={mode} className="rounded-lg border border-slate-700 p-3">
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <p className="font-semibold">{MODE_LABELS[mode].title}</p>
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="secondary" onClick={() => copy(mode)}>
-                        <Copy className="w-4 h-4" /> Copy URL
-                      </Button>
-                      <a
-                        href={urlFor(mode)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-sm border border-slate-600 hover:bg-slate-800"
-                      >
-                        <ExternalLink className="w-4 h-4" /> Preview
-                      </a>
-                    </div>
-                  </div>
-                  <p className="text-xs text-slate-400 mb-2">{MODE_LABELS[mode].hint}</p>
-                  <input
-                    readOnly
-                    value={urlFor(mode)}
-                    onFocus={(e) => e.currentTarget.select()}
-                    className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-300"
-                    aria-label={`${MODE_LABELS[mode].title} overlay URL`}
-                  />
+            <div className="rounded-lg border border-slate-700 p-3 mb-6">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <p className="font-semibold">Full screen</p>
+                <div className="flex gap-2">
+                  <Button size="sm" variant="secondary" onClick={copy}>
+                    <Copy className="w-4 h-4" /> Copy URL
+                  </Button>
+                  <a
+                    href={url()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-sm border border-slate-600 hover:bg-slate-800"
+                  >
+                    <ExternalLink className="w-4 h-4" /> Preview
+                  </a>
                 </div>
-              ))}
+              </div>
+              <p className="text-xs text-slate-400 mb-2">Large player photo and bid. A Teams button shows every team’s players and purse full screen.</p>
+              <input
+                readOnly
+                value={url()}
+                onFocus={(e) => e.currentTarget.select()}
+                className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-300"
+                aria-label="Overlay URL"
+              />
             </div>
 
             <div className="rounded-lg bg-slate-800/60 p-4 text-sm text-slate-300">

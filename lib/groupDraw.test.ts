@@ -4,6 +4,7 @@ import {
   fisherYatesShuffle,
   getGroupSizes,
   groupName,
+  revealOrder,
   validateGroupConfig,
   type Rng,
 } from "./groupDraw";
@@ -169,5 +170,23 @@ describe("computeGroupAssignments", () => {
       /at least 1 group/,
     );
     expect(() => computeGroupAssignments([], 1)).toThrow(/Add teams/);
+  });
+});
+
+describe("revealOrder", () => {
+  const assignments = computeGroupAssignments(
+    Array.from({ length: 12 }, (_, i) => `team${i}`),
+    3,
+    () => 0.42,
+  );
+
+  test("every screen reveals the same draw in the same order", () => {
+    expect(revealOrder(assignments)).toEqual(revealOrder([...assignments]));
+    expect([...revealOrder(assignments)].sort((a, b) => a - b)).toEqual(assignments.map((_, i) => i));
+  });
+
+  test("a different draw gets a different order", () => {
+    const other = assignments.map((a) => ({ ...a, teamId: `x-${a.teamId}` }));
+    expect(revealOrder(other)).not.toEqual(revealOrder(assignments));
   });
 });

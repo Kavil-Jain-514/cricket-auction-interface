@@ -524,3 +524,70 @@ describe("deleteTournament", () => {
     expect(draws).toHaveLength(0);
   });
 });
+
+describe("corrections after the auction is completed", () => {
+  const AUCTIONEER = { email: "auctioneer@test.com", subject: "auctioneer|1" };
+
+  async function completed() {
+    const t = convexTest(schema, modules);
+    const ids = await setup(t, { roomStatus: "completed" });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(ids.tournamentId, { status: "completed" });
+      const userId = await ctx.db.insert("users", {
+        email: AUCTIONEER.email,
+        role: "user",
+        createdAt: Date.now(),
+      });
+      await ctx.db.insert("tournamentStaff", {
+        tournamentId: ids.tournamentId,
+        userId,
+        role: "auctioneer",
+        createdAt: Date.now(),
+      });
+    });
+    return { t, ids, asAuctioneer: t.withIdentity(AUCTIONEER) };
+  }
+
+  test("an auctioneer can change a sold player's price and team", async () => {
+    const { t, ids, asAuctioneer } = await completed();
+    const playerId = await insertPlayer(t, {
+      tournamentId: ids.tournamentId,
+      auctionStatus: "sold",
+      teamId: ids.teamA,
+      soldPrice: 200_000,
+    });
+
+    await asAuctioneer.mutation(api.admin.updateSoldPrice, { playerId, newSoldPrice: 150_000 });
+    await asAuctioneer.mutation(api.admin.reassignPlayer, { playerId, newTeamId: ids.teamB });
+
+    const player = await t.run((ctx) => ctx.db.get(playerId));
+    expect(player).toMatchObject({ teamId: ids.teamB, soldPrice: 150_000 });
+    await expectInvariants(t, ids.tournamentId);
+  });
+
+  test("an unsold player can be sold, and a sold one marked unsold", async () => {
+    const { t, ids, asAuctioneer } = await completed();
+    const playerId = await insertPlayer(t, {
+      tournamentId: ids.tournamentId,
+      auctionStatus: "unsold",
+    });
+
+    await asAuctioneer.mutation(api.admin.updatePlayerStatus, {
+      playerId,
+      newStatus: "sold",
+      teamId: ids.teamA,
+      soldPrice: 120_000,
+    });
+    await expectInvariants(t, ids.tournamentId);
+
+    await asAuctioneer.mutation(api.admin.updatePlayerStatus, { playerId, newStatus: "unsold" });
+    await expectInvariants(t, ids.tournamentId);
+
+    const [player, tournament, room] = await t.run((ctx) =>
+      Promise.all([ctx.db.get(playerId), ctx.db.get(ids.tournamentId), ctx.db.get(ids.roomId)]),
+    );
+    expect(player?.auctionStatus).toBe("unsold");
+    expect(tournament?.status).toBe("completed");
+    expect(room?.status).toBe("completed");
+  });
+});

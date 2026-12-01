@@ -32,7 +32,7 @@ function marketingShots() {
     { file: "projector.png", path: `/auction/${room}`, viewport: DESKTOP },
     { file: "viewer-phone.png", path: `/auction/${room}`, viewport: PHONE },
     // The overlay is transparent; it is composited over a stand-in for a camera feed.
-    { file: "overlay.png", path: `/auction/${room}/overlay?mode=full`, viewport: DESKTOP, backdrop: true },
+    { file: "overlay.png", path: `/auction/${room}/overlay`, viewport: DESKTOP, backdrop: true },
     { file: "results.png", path: `/results/${env("RESULTS_ID")}`, viewport: DESKTOP },
     { file: "registration-phone.png", path: `/register/${env("REGISTER_ID")}`, viewport: PHONE },
   ];

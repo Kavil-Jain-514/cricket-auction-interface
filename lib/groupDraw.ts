@@ -110,3 +110,23 @@ export function computeGroupAssignments<TeamId>(
   });
   return assignments;
 }
+
+/**
+ * The order (indices into `assignments`) in which the ceremony reveals teams.
+ * Seeded from the result itself, so the organiser's screen and the broadcast
+ * overlay draw the same team at the same moment.
+ */
+export function revealOrder(assignments: readonly GroupAssignment<string>[]): number[] {
+  // FNV-1a over the result, then a mulberry32 generator.
+  let seed = 2166136261;
+  for (const char of assignments.map((a) => `${a.teamId}:${a.slotLabel}`).join("|")) {
+    seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
+  }
+  const rng: Rng = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return fisherYatesShuffle(assignments.map((_, i) => i), rng);
+}

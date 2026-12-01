@@ -10,6 +10,7 @@ import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server
 // getPublicResults only returns data for completed, active tournaments.
 // /register/<tournamentId> (public player registration) is public too; the
 // form only works while the organiser has registration open.
+// /draw/<tournamentId>/overlay (the group draw broadcast) is public as well.
 const isProtectedRoute = createRouteMatcher([
   "/dashboard(.*)",
   "/tournament(.*)",

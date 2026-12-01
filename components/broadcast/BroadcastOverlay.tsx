@@ -17,7 +17,6 @@ import { useWakeLock } from '@/lib/wakeLock';
 const STINGER_MS = 4000;
 /** Longest we hold a new player back waiting for their photo. */
 const PRELOAD_TIMEOUT_MS = 1500;
-const TICKER_SIZE = 3;
 
 interface BroadcastOverlayProps extends OverlayParams {
   roomId: string;
@@ -28,7 +27,7 @@ interface BroadcastOverlayProps extends OverlayParams {
  * Public and session-free: it reads exactly the viewer's three shared queries
  * and never touches Clerk, so the venue PC needs no sign-in.
  */
-export function BroadcastOverlay({ roomId, mode, theme, safe }: BroadcastOverlayProps) {
+export function BroadcastOverlay({ roomId, theme, safe }: BroadcastOverlayProps) {
   const auctionRoomId = roomId as Id<"auctionRooms">;
 
   // Same hot/cold split and args as the viewer page — no new queries.
@@ -69,10 +68,9 @@ export function BroadcastOverlay({ roomId, mode, theme, safe }: BroadcastOverlay
     hasCurrentPlayer: Boolean(rosterData?.currentPlayer),
   });
 
-  const player = useReadyPlayer(rosterData?.currentPlayer ?? null, mode === 'full' ? '3xl' : '2xl');
+  const player = useReadyPlayer(rosterData?.currentPlayer ?? null, '3xl');
 
   const teams = rosterData?.teams ?? [];
-  const teamById = new Map(teams.map((team) => [team._id as string, team]));
   const basePrice = player?.basePrice ?? settings?.basePrice ?? 100000;
   const recentBids = liveData?.recentBids ?? [];
   const leading = liveData?.currentBidTeam;
@@ -82,7 +80,6 @@ export function BroadcastOverlay({ roomId, mode, theme, safe }: BroadcastOverlay
       <div className="relative" style={{ width: stage.width, height: stage.height, transform: `scale(${stage.scale})`, transformOrigin: 'top left' }}>
         {liveData && rosterData && !stinger && !stale && (
           <OverlayStage
-            mode={mode}
             theme={theme}
             safe={safe}
             tournament={
@@ -102,10 +99,6 @@ export function BroadcastOverlay({ roomId, mode, theme, safe }: BroadcastOverlay
             currentBid={liveData.currentBidAmount ?? basePrice}
             isFirstBid={recentBids.length === 0}
             leadingTeam={leading ? { name: leading.name, logoUrl: leading.logoUrl, colorPrimary: leading.colorPrimary } : null}
-            ticker={recentBids.slice(0, TICKER_SIZE).map((bid) => {
-              const team = teamById.get(bid.teamId);
-              return { id: bid._id, teamName: team?.name ?? 'Team', teamColor: team?.colorPrimary ?? '#64748b', amount: bid.amount };
-            })}
             teams={teams.map((team) => ({
               _id: team._id,
               name: team.name,
@@ -117,6 +110,8 @@ export function BroadcastOverlay({ roomId, mode, theme, safe }: BroadcastOverlay
             }))}
             maxPlayersPerTeam={settings?.maxPlayersPerTeam}
             countdown={countdown}
+            soldPlayers={rosterData.soldPlayers}
+            stats={rosterData.stats}
           />
         )}
         {stinger && (
@@ -219,7 +214,7 @@ function useSaleStinger(event: SaleEvent | null | undefined): SaleEvent | null {
  */
 function useReadyPlayer<P extends { _id: string; photoUrl?: string }>(
   player: P | null,
-  size: '2xl' | '3xl',
+  size: '3xl',
 ): P | null {
   const [readyId, setReadyId] = useState<string | null>(null);
   const playerId = player?._id ?? null;
