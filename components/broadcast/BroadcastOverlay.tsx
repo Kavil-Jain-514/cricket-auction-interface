@@ -117,6 +117,8 @@ export function BroadcastOverlay({ roomId, mode, theme, safe }: BroadcastOverlay
             }))}
             maxPlayersPerTeam={settings?.maxPlayersPerTeam}
             countdown={countdown}
+            soldPlayers={rosterData.soldPlayers}
+            stats={rosterData.stats}
           />
         )}
         {stinger && (
