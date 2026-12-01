@@ -749,11 +749,24 @@ export default function AuctionPage({ params }: AuctionPageProps) {
   const roleDisplay = currentPlayer && !currentPlayer.partner ? getRoleDisplay(currentPlayer.role).trim() : '';
   const soloDetails = currentPlayer?.partner ? undefined : currentPlayer;
 
+  // Sale corrections, for whoever runs the auction: from the live console and
+  // from the complete screen.
+  const playerManager = showPlayerManager && auctionData.tournament && (
+    <AdminPlayerManager
+      tournamentId={auctionData.tournament._id}
+      maxPlayersPerTeam={auctionData.tournament.settings.maxPlayersPerTeam}
+      tournamentBasePrice={auctionData.tournament.settings.basePrice ?? 100000}
+      onClose={() => setShowPlayerManager(false)}
+    />
+  );
+
   // Show auction complete screen when auction is completed
   if (auctionRoom.status === 'completed') {
     return (
+      <>
       <AuctionCompleteScreen
         isAdmin={canManage}
+        onManagePlayers={isConsole ? () => setShowPlayerManager(true) : undefined}
         tournamentName={auctionData.tournament?.name || 'Tournament'}
         tournamentId={auctionData.tournament?._id || ''}
         tournamentLogoUrl={auctionData.tournament?.logoUrl}
@@ -778,6 +791,8 @@ export default function AuctionPage({ params }: AuctionPageProps) {
           unsold: auctionData.stats?.unsold || 0,
         }}
       />
+      {isConsole && playerManager}
+      </>
     );
   }
 
@@ -1652,14 +1667,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
       )}
 
       {/* Admin Player Manager Modal */}
-      {showPlayerManager && auctionData.tournament && (
-        <AdminPlayerManager
-          tournamentId={auctionData.tournament._id}
-          maxPlayersPerTeam={auctionData.tournament.settings.maxPlayersPerTeam}
-          tournamentBasePrice={auctionData.tournament.settings.basePrice ?? 100000}
-          onClose={() => setShowPlayerManager(false)}
-        />
-      )}
+      {playerManager}
     </div>
   );
 }
