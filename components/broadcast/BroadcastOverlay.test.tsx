@@ -143,6 +143,8 @@ const stageView: OverlayView = {
   ],
   teams: [],
   countdown: { enabled: true, secondsLeft: 8, fraction: 0.27, tone: "amber", paused: false, expired: false },
+  soldPlayers: [],
+  stats: { total: 0, sold: 0, unsold: 0 },
 };
 
 const twoTeams = roster.teams;
@@ -338,5 +340,37 @@ describe("player photos keep the face in frame", () => {
       <OverlayResult sold playerName="Virat Kohli" playerPhotoUrl={CLOUD_PHOTO} teamName="Mumbai Mavericks" amount={150_000} />,
     );
     expect(html).toContain("g_auto:faces");
+  });
+});
+
+describe("BroadcastOverlay: auction completed", () => {
+  const completedData = () => {
+    setData();
+    queryResults.set("getLiveAuction", {
+      ...live,
+      auctionRoom: { ...live.auctionRoom, status: "completed", currentPlayerId: undefined },
+    });
+    queryResults.set("getAuctionRoster", {
+      ...roster,
+      currentPlayer: null,
+      soldPlayers: [
+        { _id: "s1", name: "Rohit Sharma", role: "Batter", soldPrice: 150_000, teamId: "teamA" },
+        { _id: "s2", name: "Jasprit Bumrah", role: "Bowler", soldPrice: 300_000, teamId: "teamB" },
+      ],
+      stats: { total: 3, pending: 0, sold: 2, unsold: 1, inAuction: 0 },
+    });
+  };
+
+  test.each(["lower-third", "full"] as const)("shows the summary with no buttons (%s)", (mode) => {
+    completedData();
+    const html = renderToString(<BroadcastOverlay roomId="room1" mode={mode} theme="dark" safe={false} />);
+
+    for (const text of ["Auction Complete", "Players Sold", "Unsold", "Total Players", "Top 10 Buys", "Team Spending", "Mumbai Mavericks", "Delhi Dynamos"]) {
+      expect(html).toContain(text);
+    }
+    // Highest price first.
+    expect(html.indexOf("Jasprit Bumrah")).toBeLessThan(html.indexOf("Rohit Sharma"));
+    expect(html).toContain("Hosted by Sunrise CC");
+    expect(html).not.toContain("<button");
   });
 });
