@@ -350,8 +350,9 @@ export function GroupDrawReveal({ assignments, teamsById, onComplete, broadcast 
           )}
         </AnimatePresence>
 
-        {/* Group grid filling in as teams are drawn */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+        {/* Group tables filling in as teams are drawn: up to three a row, with
+            a short row (two groups, or the last of four) centred. */}
+        <div className="flex flex-wrap justify-center gap-4 sm:gap-6">
           {groups.map(([group, slots]) => {
             const accent = groupAccent(group);
             const isActiveGroup = activeGroup === group;
@@ -364,7 +365,7 @@ export function GroupDrawReveal({ assignments, teamsById, onComplete, broadcast 
                     : { scale: 1, boxShadow: '0 0 0 0px rgba(0,0,0,0)' }
                 }
                 transition={{ duration: 0.5 }}
-                className="bg-slate-900/70 border border-slate-700 rounded-xl overflow-hidden"
+                className="w-full sm:w-[calc(50%-0.75rem)] lg:w-[calc((100%-3rem)/3)] bg-slate-900/70 border border-slate-700 rounded-xl overflow-hidden"
               >
                 <div
                   className="flex items-center gap-2.5 px-4 py-2.5 border-b border-slate-700"
