@@ -243,19 +243,18 @@ describe("self-selected category", () => {
 });
 
 describe("organiser review", () => {
-  test("approve creates a validated pending player; unpaid can't be approved", async () => {
+  test("approve creates a validated pending player", async () => {
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t, { registrationFee: 300 });
-    const unpaid = (await t.mutation(api.registrations.submit, { tournamentId, ...entry() })).registrationId as Id<"registrations">;
-    const asOwner = t.withIdentity(OWNER);
-    await expect(asOwner.mutation(api.registrations.approve, { registrationId: unpaid })).rejects.toThrow(/paid/);
-
-    await t.run((ctx) => ctx.db.patch(unpaid, { status: "paid" }));
-    const playerId = await asOwner.mutation(api.registrations.approve, { registrationId: unpaid });
+    const registrationId = (await t.mutation(api.registrations.submit, { tournamentId, ...entry() })).registrationId as Id<"registrations">;
+    await t.run((ctx) => ctx.db.patch(registrationId, { status: "paid" }));
+    const playerId = await t.withIdentity(OWNER).mutation(api.registrations.approve, { registrationId });
     const player = await t.run((ctx) => ctx.db.get(playerId));
     expect(player).toMatchObject({ name: "Ravi Kumar", auctionStatus: "pending", playerNumber: 1 });
     expect(player?.basePrice).toBeUndefined();
-    expect((await registrations(t))[0]).toMatchObject({ status: "approved", playerId });
+    const [reg] = await registrations(t);
+    expect(reg).toMatchObject({ status: "approved", playerId });
+    expect(reg.paymentPending).toBeUndefined();
   });
 
   test("approval runs player validation and the plan's limits", async () => {
@@ -1123,5 +1122,177 @@ describe("couple tournaments", () => {
     const t2 = convexTest(schema, modules);
     const c = await setup(t2, { format: "couple" });
     expect((await t2.query(api.registrations.getPublicInfo, { tournamentId: c.tournamentId }))?.format).toBe("couple");
+  });
+});
+
+describe("approve before payment, unapprove, unreject", () => {
+  const submitUnpaid = async (t: ReturnType<typeof convexTest>, tournamentId: Id<"tournaments">, over: Record<string, unknown> = {}) =>
+    (await t.mutation(api.registrations.submit, { tournamentId, ...entry(over) })).registrationId as Id<"registrations">;
+  const reg = async (t: ReturnType<typeof convexTest>, id: Id<"registrations">) => (await registrations(t)).find((r) => r._id === id)!;
+
+  test("an unpaid entry (offline or skipped) can be approved; it is flagged payment pending", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300 });
+    const offline = await submitUnpaid(t, tournamentId);
+    await t.mutation(api.registrations.chooseOfflinePayment, { registrationId: offline });
+    const skipped = await submitUnpaid(t, tournamentId, { name: "Skip Payer", phoneNumber: "9000000009" });
+
+    const asOwner = t.withIdentity(OWNER);
+    const p1 = await asOwner.mutation(api.registrations.approve, { registrationId: offline });
+    await asOwner.mutation(api.registrations.approve, { registrationId: skipped });
+    expect(await reg(t, offline)).toMatchObject({ status: "approved", playerId: p1, paymentPending: true });
+    expect(await reg(t, skipped)).toMatchObject({ status: "approved", paymentPending: true });
+    expect(await t.run((ctx) => ctx.db.get(p1))).toMatchObject({ auctionStatus: "pending" });
+  });
+
+  test("bulk approve still takes only ready (paid) entries", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300 });
+    await submitUnpaid(t, tournamentId);
+    expect(await t.withIdentity(OWNER).mutation(api.registrations.bulkApprove, { tournamentId })).toMatchObject({ approved: 0 });
+  });
+
+  test("payment pending clears when the fee is marked received, and markPaid is audited", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300 });
+    const id = await submitUnpaid(t, tournamentId);
+    const asOwner = t.withIdentity(OWNER);
+    await asOwner.mutation(api.registrations.approve, { registrationId: id });
+    await asOwner.mutation(api.registrations.markPaid, { registrationId: id });
+    const r = await reg(t, id);
+    expect(r).toMatchObject({ status: "approved", paymentMethod: "offline" });
+    expect(r.paymentPending).toBeUndefined();
+    await expect(asOwner.mutation(api.registrations.markPaid, { registrationId: id })).rejects.toThrow(/Already paid/);
+    const logs = await t.run((ctx) => ctx.db.query("auditLogs").collect());
+    expect(logs.map((l) => l.action)).toContain("mark_registration_paid");
+  });
+
+  test("an approved-but-unpaid entry can still pay online or by QR; that clears the flag", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300, paymentQrUrl: QR });
+    const online = await submitUnpaid(t, tournamentId);
+    const byQr = await submitUnpaid(t, tournamentId, { name: "Qr Payer", phoneNumber: "9000000008" });
+    const asOwner = t.withIdentity(OWNER);
+    await asOwner.mutation(api.registrations.approve, { registrationId: online });
+    await asOwner.mutation(api.registrations.approve, { registrationId: byQr });
+
+    expect(await t.query(api.registrations.getPaymentInfo, { registrationId: online })).toMatchObject({ status: "pending_payment" });
+    await t.mutation(api.registrations.recordOrder, { registrationId: online, razorpayOrderId: "o1", amount: 30_000 });
+    await paid(t, "o1", "pay_1", 30_000, online);
+    const r1 = await reg(t, online);
+    expect(r1).toMatchObject({ status: "approved", paymentMethod: "razorpay", paymentRef: "pay_1" });
+    expect(r1.paymentPending).toBeUndefined();
+    expect(await t.query(api.registrations.getPaymentInfo, { registrationId: online })).toMatchObject({ status: "approved" });
+
+    await t.mutation(api.registrations.submitPaymentProof, { registrationId: byQr, proofUrl: PROOF });
+    const r2 = await reg(t, byQr);
+    expect(r2).toMatchObject({ status: "approved", paymentMethod: "qr", paymentProofUrl: PROOF });
+    expect(r2.paymentPending).toBeUndefined();
+    const due = await asOwner.query(api.registrations.listRefundsDue, { tournamentId });
+    expect(due).toHaveLength(0);
+  });
+
+  test("unapprove removes the player and returns the entry to review: paid to ready, unpaid to awaiting payment", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300 });
+    const paidId = await submitUnpaid(t, tournamentId);
+    await t.run((ctx) => ctx.db.patch(paidId, { status: "paid" }));
+    const unpaidId = await submitUnpaid(t, tournamentId, { name: "Late Payer", phoneNumber: "9000000007" });
+    const asOwner = t.withIdentity(OWNER);
+    const p1 = await asOwner.mutation(api.registrations.approve, { registrationId: paidId });
+    const p2 = await asOwner.mutation(api.registrations.approve, { registrationId: unpaidId });
+
+    await expect(t.withIdentity(OTHER).mutation(api.registrations.unapprove, { registrationId: paidId })).rejects.toThrow(/access to this tournament/);
+    await asOwner.mutation(api.registrations.unapprove, { registrationId: paidId });
+    await asOwner.mutation(api.registrations.unapprove, { registrationId: unpaidId });
+
+    const r1 = await reg(t, paidId);
+    expect(r1.status).toBe("paid");
+    expect(r1.playerId).toBeUndefined();
+    const r2 = await reg(t, unpaidId);
+    expect(r2.status).toBe("pending_payment");
+    expect(r2.paymentPending).toBeUndefined();
+    expect(await t.run((ctx) => ctx.db.get(p1))).toBeNull();
+    expect(await t.run((ctx) => ctx.db.get(p2))).toBeNull();
+    const tournament = await t.run((ctx) => ctx.db.get(tournamentId));
+    expect(tournament?.auctionCounts?.pending ?? 0).toBe(0);
+    await expect(asOwner.mutation(api.registrations.unapprove, { registrationId: paidId })).rejects.toThrow(/isn't approved/);
+
+    // Approvable again.
+    await asOwner.mutation(api.registrations.approve, { registrationId: paidId });
+    expect((await reg(t, paidId)).status).toBe("approved");
+
+    const logs = await t.run((ctx) => ctx.db.query("auditLogs").collect());
+    expect(logs.filter((l) => l.action === "unapprove_registration")).toHaveLength(2);
+  });
+
+  test("unapprove is refused once the player has been in the auction or is a captain", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    const asOwner = t.withIdentity(OWNER);
+    const sold = await submitUnpaid(t, tournamentId);
+    const captain = await submitUnpaid(t, tournamentId, { name: "Cap Tain", phoneNumber: "9000000006" });
+    const soldPlayer = await asOwner.mutation(api.registrations.approve, { registrationId: sold });
+    const captainPlayer = await asOwner.mutation(api.registrations.approve, { registrationId: captain });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(soldPlayer, { auctionStatus: "unsold" });
+      await ctx.db.insert("teams", {
+        tournamentId, name: "Capitals", ownerName: "Owner", colorPrimary: "#000000", colorSecondary: "#ffffff",
+        purseRemaining: 1_000_000, purseSpent: 0, captainPlayerId: captainPlayer, createdAt: Date.now(), updatedAt: Date.now(),
+      });
+    });
+    await expect(asOwner.mutation(api.registrations.unapprove, { registrationId: sold })).rejects.toThrow(/auction/);
+    await expect(asOwner.mutation(api.registrations.unapprove, { registrationId: captain })).rejects.toThrow(/captain/);
+    expect(await t.run((ctx) => ctx.db.get(soldPlayer))).not.toBeNull();
+    expect((await reg(t, sold)).status).toBe("approved");
+  });
+
+  test("unapprove works when the player was already deleted", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    const id = await submitUnpaid(t, tournamentId);
+    const playerId = await t.withIdentity(OWNER).mutation(api.registrations.approve, { registrationId: id });
+    await t.run((ctx) => ctx.db.delete(playerId));
+    await t.withIdentity(OWNER).mutation(api.registrations.unapprove, { registrationId: id });
+    expect((await reg(t, id)).status).toBe("paid");
+  });
+
+  test("unreject returns the entry to where it was: paid to ready, unpaid to awaiting payment", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300 });
+    const unpaidId = await submitUnpaid(t, tournamentId);
+    const paidId = await submitUnpaid(t, tournamentId, { name: "Paid Up", phoneNumber: "9000000005" });
+    await t.run((ctx) => ctx.db.patch(paidId, { status: "paid" }));
+    const asOwner = t.withIdentity(OWNER);
+    await asOwner.mutation(api.registrations.reject, { registrationId: unpaidId, reason: "Wrong club" });
+    await asOwner.mutation(api.registrations.reject, { registrationId: paidId, reason: "Wrong club" });
+
+    await expect(t.withIdentity(OTHER).mutation(api.registrations.unreject, { registrationId: paidId })).rejects.toThrow(/access to this tournament/);
+    await asOwner.mutation(api.registrations.unreject, { registrationId: unpaidId });
+    await asOwner.mutation(api.registrations.unreject, { registrationId: paidId });
+    const r1 = await reg(t, unpaidId);
+    expect(r1.status).toBe("pending_payment");
+    expect(r1.rejectReason).toBeUndefined();
+    expect((await reg(t, paidId)).status).toBe("paid");
+    await expect(asOwner.mutation(api.registrations.unreject, { registrationId: paidId })).rejects.toThrow(/isn't rejected/);
+
+    const logs = await t.run((ctx) => ctx.db.query("auditLogs").collect());
+    expect(logs.filter((l) => l.action === "unreject_registration")).toHaveLength(2);
+  });
+
+  test("unreject of an entry rejected before this change works out whether it had paid", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300 });
+    const viaQr = await submitUnpaid(t, tournamentId);
+    const neverPaid = await submitUnpaid(t, tournamentId, { name: "Never Paid", phoneNumber: "9000000004" });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(viaQr, { status: "rejected", rejectReason: "x", paymentMethod: "qr", paymentProofUrl: PROOF });
+      await ctx.db.patch(neverPaid, { status: "rejected", rejectReason: "x" });
+    });
+    const asOwner = t.withIdentity(OWNER);
+    await asOwner.mutation(api.registrations.unreject, { registrationId: viaQr });
+    await asOwner.mutation(api.registrations.unreject, { registrationId: neverPaid });
+    expect((await reg(t, viaQr)).status).toBe("paid");
+    expect((await reg(t, neverPaid)).status).toBe("pending_payment");
   });
 });

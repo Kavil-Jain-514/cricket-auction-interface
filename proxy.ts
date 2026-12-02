@@ -6,6 +6,7 @@ import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server
 // without signing in (viewer mode). Admin controls are enforced by Convex.
 // /auction/<roomId>/overlay (the OBS/vMix broadcast overlay) is public too:
 // a venue PC's Browser Source has no session.
+// /auction/<roomId>/qr (the full-screen QR code of the auction link) is public too.
 // /results/<tournamentId> (public results, shared on WhatsApp) is public too;
 // getPublicResults only returns data for completed, active tournaments.
 // /register/<tournamentId> (public player registration) is public too; the

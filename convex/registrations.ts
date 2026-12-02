@@ -414,12 +414,22 @@ const MAX_ORDERS_PER_REGISTRATION = 10;
  * Every order is kept (AUDIT 2026-10 P1-8): opening checkout twice and paying
  * the first must still find the registration.
  */
+/** Still owes the fee: unpaid, or approved before paying (paymentPending). */
+function owesFee(registration: Doc<"registrations">): boolean {
+  return registration.status === "pending_payment" || (registration.status === "approved" && registration.paymentPending === true);
+}
+
+/** Fields that record the fee as received; an approved entry stays approved. */
+function paidPatch(registration: Doc<"registrations">) {
+  return registration.status === "approved" ? { paymentPending: undefined } : { status: "paid" as const };
+}
+
 export const recordOrder = mutation({
   args: { registrationId: v.id("registrations"), razorpayOrderId: v.string(), amount: v.number() },
   handler: async (ctx, args) => {
     const registration = await ctx.db.get(args.registrationId);
     if (!registration) throw new ConvexError("Registration not found");
-    if (registration.status !== "pending_payment") throw new ConvexError("Nothing to pay for this registration");
+    if (!owesFee(registration)) throw new ConvexError("Nothing to pay for this registration");
     if (args.amount !== registration.fee * 100) throw new ConvexError(`Wrong amount: expected ${registration.fee * 100} paise`);
     const existing = await ctx.db
       .query("registrationOrders")
@@ -476,13 +486,13 @@ export const applyRegistrationPayment = internalMutation({
     }
 
     const now = Date.now();
-    if (registration.status !== "pending_payment") {
+    if (!owesFee(registration)) {
       if (order) {
         await ctx.db.patch(order._id, { status: "paid", paymentRef: args.paymentId, paidAt: now, refundDue: true });
       }
       return { applied: false, reason: `registration is ${registration.status}; refund due` };
     }
-    await ctx.db.patch(registration._id, { status: "paid", paymentMethod: "razorpay", paymentRef: args.paymentId });
+    await ctx.db.patch(registration._id, { ...paidPatch(registration), paymentMethod: "razorpay", paymentRef: args.paymentId });
     if (order) await ctx.db.patch(order._id, { status: "paid", paymentRef: args.paymentId, paidAt: now });
     return { applied: true };
   },
@@ -499,7 +509,7 @@ export const submitPaymentProof = mutation({
   handler: async (ctx, args) => {
     const registration = await ctx.db.get(args.registrationId);
     if (!registration) throw new ConvexError("Registration not found");
-    if (registration.status !== "pending_payment") throw new ConvexError("Nothing to pay for this registration");
+    if (!owesFee(registration)) throw new ConvexError("Nothing to pay for this registration");
     const tournament = await ctx.db.get(registration.tournamentId);
     if (!tournament?.settings.paymentQrUrl) throw new ConvexError("This tournament has no payment QR. Pay the organiser directly.");
     if (!isUploadedImage(args.proofUrl)) throw new ConvexError("Upload the payment screenshot with the form's upload button");
@@ -509,7 +519,7 @@ export const submitPaymentProof = mutation({
       registration.tournamentId,
       "Upload the payment screenshot again with the form's upload button",
     );
-    await ctx.db.patch(args.registrationId, { status: "paid", paymentMethod: "qr", paymentProofUrl: args.proofUrl });
+    await ctx.db.patch(args.registrationId, { ...paidPatch(registration), paymentMethod: "qr", paymentProofUrl: args.proofUrl });
     return { success: true };
   },
 });
@@ -523,29 +533,32 @@ export const chooseOfflinePayment = mutation({
   handler: async (ctx, args) => {
     const registration = await ctx.db.get(args.registrationId);
     if (!registration) throw new ConvexError("Registration not found");
-    if (registration.status !== "pending_payment") throw new ConvexError("Nothing to pay for this registration");
+    if (!owesFee(registration)) throw new ConvexError("Nothing to pay for this registration");
     await ctx.db.patch(args.registrationId, { paymentMethod: "offline" });
     return { success: true };
   },
 });
 
-/** The fee was received in person. Owners and registration admins; audited. */
+/**
+ * The fee was received in person. Owners and registration admins; audited.
+ * An entry approved before paying stays approved; its paymentPending clears.
+ */
 export const markPaid = mutation({
   args: { registrationId: v.id("registrations") },
   handler: async (ctx, args) => {
     const registration = await ctx.db.get(args.registrationId);
     if (!registration) throw new ConvexError("Registration not found");
     const admin = await requireTournamentRole(ctx, registration.tournamentId, REVIEW_REGISTRATIONS);
-    if (registration.status !== "pending_payment") throw new ConvexError("Already paid");
-    await ctx.db.patch(args.registrationId, { status: "paid", paymentMethod: "offline" });
+    if (!owesFee(registration)) throw new ConvexError("Already paid");
+    await ctx.db.patch(args.registrationId, { ...paidPatch(registration), paymentMethod: "offline" });
     await logAdminAction(ctx, {
       userId: admin._id,
       userEmail: admin.email,
       action: "mark_registration_paid",
       targetType: "registration",
       targetId: args.registrationId,
-      previousData: { status: registration.status },
-      newData: { status: "paid", paymentMethod: "offline", fee: registration.fee },
+      previousData: { status: registration.status, paymentPending: registration.paymentPending },
+      newData: { status: registration.status === "approved" ? "approved" : "paid", paymentMethod: "offline", fee: registration.fee },
       tournamentId: registration.tournamentId,
     });
     return { success: true };
@@ -677,9 +690,12 @@ async function approveOne(
   tournament: Doc<"tournaments">,
   roster: Roster,
 ): Promise<Id<"players">> {
-  if (registration.status !== "paid") {
-    throw new ConvexError(registration.status === "pending_payment" ? "Not paid yet" : `Already ${registration.status}`);
+  // Unpaid entries (offline, or the registrant skipped paying) may be
+  // approved too; they carry paymentPending until the fee comes in.
+  if (registration.status !== "paid" && registration.status !== "pending_payment") {
+    throw new ConvexError(`Already ${registration.status}`);
   }
+  const paymentPending = registration.status === "pending_payment";
   const key = duplicateKey(registration.name, registration.phoneNumber);
   if (roster.keys.has(key)) {
     throw new ConvexError(`${registration.name} is already a player`);
@@ -714,7 +730,12 @@ async function approveOne(
   roster.keys.add(key);
   roster.count++;
   roster.nextPlayerNumber++;
-  await ctx.db.patch(registration._id, { status: "approved", playerId, reviewedAt: Date.now() });
+  await ctx.db.patch(registration._id, {
+    status: "approved",
+    playerId,
+    reviewedAt: Date.now(),
+    ...(paymentPending ? { paymentPending: true } : {}),
+  });
   await enqueueRegistrationNotification(ctx, "registration_approved", { registration, tournament, playerId });
   await logAdminAction(ctx, {
     userId: admin._id,
@@ -722,13 +743,16 @@ async function approveOne(
     action: "approve_registration",
     targetType: "player",
     targetId: playerId,
-    newData: { name: registration.name, registrationId: registration._id },
+    newData: { name: registration.name, registrationId: registration._id, ...(paymentPending ? { paymentPending: true } : {}) },
     tournamentId: registration.tournamentId,
   });
   return playerId;
 }
 
-/** Approve one registration: creates the player. Owners and registration admins. */
+/**
+ * Approve one registration: creates the player. Owners and registration
+ * admins. An unpaid one is approved with paymentPending.
+ */
 export const approve = mutation({
   args: { registrationId: v.id("registrations") },
   handler: async (ctx, args) => {
@@ -800,7 +824,13 @@ export const reject = mutation({
     const reason = args.reason.trim();
     if (!reason) throw new ConvexError("A reason is required");
     if (registration.status === "approved") throw new ConvexError("Already approved; delete the player instead");
-    await ctx.db.patch(args.registrationId, { status: "rejected", rejectReason: reason.slice(0, 200), reviewedAt: Date.now() });
+    if (registration.status === "rejected") throw new ConvexError("Already rejected");
+    await ctx.db.patch(args.registrationId, {
+      status: "rejected",
+      rejectReason: reason.slice(0, 200),
+      reviewedAt: Date.now(),
+      statusBeforeReject: registration.status,
+    });
     await logAdminAction(ctx, {
       userId: admin._id,
       userEmail: admin.email,
@@ -811,6 +841,85 @@ export const reject = mutation({
       tournamentId: registration.tournamentId,
     });
     return { success: true };
+  },
+});
+
+/**
+ * Undo an approval: deletes the player it created and returns the entry to
+ * review ("paid" = Ready for review; unpaid ones to awaiting payment).
+ * Refused once the player has been in the auction or is a team captain.
+ * Owners and registration admins; audited.
+ */
+export const unapprove = mutation({
+  args: { registrationId: v.id("registrations") },
+  handler: async (ctx, args) => {
+    const registration = await ctx.db.get(args.registrationId);
+    if (!registration) throw new ConvexError("Registration not found");
+    const admin = await requireTournamentRole(ctx, registration.tournamentId, REVIEW_REGISTRATIONS);
+    if (registration.status !== "approved") throw new ConvexError("This registration isn't approved");
+
+    const player = registration.playerId ? await ctx.db.get(registration.playerId) : null;
+    if (player) {
+      if (player.auctionStatus !== "pending") {
+        throw new ConvexError(`${player.name} has already been in the auction and can't be unapproved`);
+      }
+      const captainOf = await ctx.db
+        .query("teams")
+        .withIndex("by_tournament", (q) => q.eq("tournamentId", registration.tournamentId))
+        .filter((q) => q.eq(q.field("captainPlayerId"), player._id))
+        .first();
+      if (captainOf) throw new ConvexError(`${player.name} is ${captainOf.name}'s captain. Change the captain first.`);
+      await ctx.db.delete(player._id);
+    }
+
+    const status = registration.paymentPending ? "pending_payment" : "paid";
+    await ctx.db.patch(registration._id, { status, playerId: undefined, paymentPending: undefined, reviewedAt: undefined });
+    if (player) await syncTournamentAuctionCounts(ctx, registration.tournamentId);
+    await logAdminAction(ctx, {
+      userId: admin._id,
+      userEmail: admin.email,
+      action: "unapprove_registration",
+      targetType: "registration",
+      targetId: registration._id,
+      previousData: { status: "approved", playerId: registration.playerId, paymentPending: registration.paymentPending },
+      newData: { name: registration.name, status, playerDeleted: player !== null },
+      tournamentId: registration.tournamentId,
+    });
+    return { success: true, status };
+  },
+});
+
+/**
+ * What a rejected entry goes back to. Entries rejected before
+ * statusBeforeReject existed: paid if it was free or there is a payment on it.
+ */
+function statusBeforeRejection(registration: Doc<"registrations">): "paid" | "pending_payment" {
+  if (registration.statusBeforeReject) return registration.statusBeforeReject;
+  const hasPayment = registration.fee === 0 || registration.paymentRef !== undefined || registration.paymentMethod === "qr";
+  return hasPayment ? "paid" : "pending_payment";
+}
+
+/** Undo a rejection: back to review, paid or awaiting payment as it was. Owners and registration admins; audited. */
+export const unreject = mutation({
+  args: { registrationId: v.id("registrations") },
+  handler: async (ctx, args) => {
+    const registration = await ctx.db.get(args.registrationId);
+    if (!registration) throw new ConvexError("Registration not found");
+    const admin = await requireTournamentRole(ctx, registration.tournamentId, REVIEW_REGISTRATIONS);
+    if (registration.status !== "rejected") throw new ConvexError("This registration isn't rejected");
+    const status = statusBeforeRejection(registration);
+    await ctx.db.patch(registration._id, { status, rejectReason: undefined, statusBeforeReject: undefined, reviewedAt: undefined });
+    await logAdminAction(ctx, {
+      userId: admin._id,
+      userEmail: admin.email,
+      action: "unreject_registration",
+      targetType: "registration",
+      targetId: registration._id,
+      previousData: { status: "rejected", rejectReason: registration.rejectReason },
+      newData: { name: registration.name, status },
+      tournamentId: registration.tournamentId,
+    });
+    return { success: true, status };
   },
 });
 
@@ -826,7 +935,8 @@ export const getPaymentInfo = query({
       .withIndex("by_registration", (q) => q.eq("registrationId", registration._id))
       .take(MAX_ORDERS_PER_REGISTRATION);
     return {
-      status: registration.status,
+      // Approved before paying still pays like an unpaid entry.
+      status: owesFee(registration) ? ("pending_payment" as const) : registration.status,
       fee: registration.fee,
       ordersLeft: Math.max(0, MAX_ORDERS_PER_REGISTRATION - orders.length),
       tournamentId: registration.tournamentId,

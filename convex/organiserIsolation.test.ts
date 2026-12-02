@@ -181,6 +181,8 @@ const MUTATIONS: Record<string, (as: Caller, fx: Fx) => Promise<unknown>> = {
   "registrations:markPaid": (as, fx) => as.mutation(api.registrations.markPaid, { registrationId: fx.registration }),
   "registrations:setCategory": (as, fx) => as.mutation(api.registrations.setCategory, { registrationId: fx.registration }),
   "registrations:reject": (as, fx) => as.mutation(api.registrations.reject, { registrationId: fx.registration, reason: "x" }),
+  "registrations:unapprove": (as, fx) => as.mutation(api.registrations.unapprove, { registrationId: fx.registration }),
+  "registrations:unreject": (as, fx) => as.mutation(api.registrations.unreject, { registrationId: fx.registration }),
   "teamRequests:inviteOwner": (as, fx) => as.mutation(api.teamRequests.inviteOwner, { tournamentId: fx.tA, email: "invitee@example.com" }),
   "notifications:resend": (as, fx) => as.mutation(api.notifications.resend, { notificationId: fx.notification }),
   "registrationForms:save": (as, fx) =>
