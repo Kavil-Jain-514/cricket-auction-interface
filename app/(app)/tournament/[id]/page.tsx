@@ -421,7 +421,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
                   variant="outline"
                   className="border-slate-600 text-slate-300 hover:bg-slate-700 hover:text-white h-11 px-4 sm:px-5 text-sm"
                 >
-                  <a href={`/auction/${auctionRooms[0]._id}/qr`} target="_blank" rel="noopener noreferrer">
+                  <a href={`/auction/${auctionRooms[0]._id}/qr?tournament=${tournamentId}`} target="_blank" rel="noopener noreferrer">
                     <QrCode className="w-4 h-4 mr-2" />
                     Auction QR Code
                   </a>
