@@ -115,7 +115,7 @@ describe("BroadcastOverlay — no session", () => {
     expect(html).toContain("Sunrise Bakery");
   });
 
-  test("keeps team purses behind the Teams button, not on screen", () => {
+  test("no team board or open Teams panel before a player is on screen", () => {
     setData();
     const html = renderToString(
       <BroadcastOverlay roomId="room1" theme="light" safe />,
@@ -164,13 +164,75 @@ describe("OverlayStage — layouts", () => {
     expect(html.split('role="timer"')).toHaveLength(2); // exactly one ring
   });
 
-  test("full layout: no team strip, Teams button when there are teams", () => {
-    const html = renderToString(<OverlayStage {...stageView} teams={twoTeams} />);
+  test("before the first bid: full-size card, no team board yet, Teams button", () => {
+    const html = renderToString(<OverlayStage {...stageView} isFirstBid teams={twoTeams} />);
     expect(html).toContain("data-full-layout");
     expect(html).toContain("data-teams-button");
-    expect(html).not.toContain("Delhi Dynamos · "); // teams stay hidden until asked for
+    expect(html).not.toContain("data-team-board");
+    expect(html).not.toContain("data-compact-player");
     expect(html).not.toContain("data-teams-panel");
   });
+
+  test("once bidding starts: smaller card and every team with purse, players left and max bid", () => {
+    const teams = [
+      { ...twoTeams[0], playersNeeded: 2, maxAllowedBid: 650_000 },
+      { ...twoTeams[1], playersNeeded: 3, maxAllowedBid: 800_000 },
+    ];
+    const html = renderToString(
+      <OverlayStage {...stageView} leadingTeam={{ _id: "teamA", ...stageView.leadingTeam! }} teams={teams} maxPlayersPerTeam={3} />,
+    );
+    expect(html).toContain("data-compact-player");
+    expect(html).toContain("data-team-board");
+    expect(html).toContain("Virat Kohli");
+    for (const text of ["Mumbai Mavericks", "Delhi Dynamos", "₹8.50L", "₹10.00L", "₹6.50L", "₹8.00L", "PURSE LEFT", "PLAYERS LEFT", "MAX BID"]) {
+      expect(html).toContain(text);
+    }
+    expect(html.split("data-team-row").length - 1).toBe(2);
+    expect(html.split("data-leading-team-row").length - 1).toBe(1);
+  });
+
+  test("team board: players left falls back to squad size less players bought", () => {
+    const html = renderToString(<OverlayStage {...stageView} teams={twoTeams} maxPlayersPerTeam={3} />);
+    const board = html.slice(html.indexOf("data-team-board"));
+    expect(board).toMatch(/Mumbai Mavericks[\s\S]*?>2</);
+  });
+
+  test("team board: team names, no logos", () => {
+    const LOGO = "https://res.cloudinary.com/demo/image/upload/mumbai.png";
+    const teams = [{ ...twoTeams[0], logoUrl: LOGO }, twoTeams[1]];
+    const html = renderToString(<OverlayStage {...stageView} teams={teams} />);
+    const board = html.slice(html.indexOf("data-team-board"));
+    expect(board).toContain("Mumbai Mavericks");
+    expect(board).toContain("Delhi Dynamos");
+    expect(board).not.toContain("mumbai.png");
+  });
+
+  test("team board: half the teams each side of the player card, full names", () => {
+    const longName = "Maharashtra Mighty Warriors Cricket Club";
+    const teams = [
+      { ...twoTeams[0], name: longName },
+      twoTeams[1],
+      { ...twoTeams[1], _id: "teamC", name: "Chennai Chargers" },
+    ];
+    const html = renderToString(<OverlayStage {...stageView} teams={teams} />);
+    const left = html.indexOf('data-team-board="left"');
+    const card = html.indexOf("data-compact-player");
+    const right = html.indexOf('data-team-board="right"');
+    expect(left).toBeGreaterThan(-1);
+    expect(left).toBeLessThan(card);
+    expect(card).toBeLessThan(right);
+    // First half (rounded up) on the left.
+    expect(html.slice(left, card)).toContain(longName);
+    expect(html.slice(left, card)).toContain("Delhi Dynamos");
+    expect(html.slice(right)).toContain("Chennai Chargers");
+    expect(html.slice(left)).not.toContain("truncate");
+  });
+
+  test("no team board between players", () => {
+    const html = renderToString(<OverlayStage {...stageView} player={null} teams={twoTeams} />);
+    expect(html).not.toContain("data-team-board");
+  });
+
 
   test("teams panel: every team with players bought and purse left", () => {
     const html = renderToString(
@@ -184,6 +246,26 @@ describe("OverlayStage — layouts", () => {
     expect(html).toContain("₹10.00L");
     expect(html).toContain("Spent ₹1.50L");
     expect(html).toContain(" / 15");
+  });
+
+  test("teams panel: max bid per team; squad full and blocked teams say so", () => {
+    const teams = [
+      { ...twoTeams[0], maxAllowedBid: 650_000 },
+      { ...twoTeams[1], maxAllowedBid: 900_000, isSquadFull: true },
+      { ...twoTeams[1], _id: "teamC", name: "Chennai Chargers", maxAllowedBid: 700_000, ruleBlock: "Max 2 bowlers" },
+    ];
+    const html = renderToString(<TeamsPanel view={{ ...stageView, teams }} onClose={() => {}} />);
+    expect(html).toContain("MAX BID");
+    expect(html).toContain("₹6.50L");
+    expect(html).toContain("Squad full");
+    expect(html).not.toContain("₹9.00L");
+    expect(html).toContain("Can&#x27;t bid");
+    expect(html).not.toContain("₹7.00L");
+  });
+
+  test("teams panel: no max bid row when the roster has none", () => {
+    const html = renderToString(<TeamsPanel view={{ ...stageView, teams: twoTeams }} onClose={() => {}} />);
+    expect(html).not.toContain("MAX BID");
   });
 
   test("no organisation logo or sponsors: neither shows", () => {

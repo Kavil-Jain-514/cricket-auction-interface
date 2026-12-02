@@ -42,6 +42,7 @@ import { ConsoleMoreMenu } from '@/components/auction/ConsoleMoreMenu';
 import { AuctionUnavailable } from '@/components/auction/AuctionUnavailable';
 import { bidTimerSeconds, categoryFor, incrementFor } from '@/convex/bidRules';
 import { CoupleDetails } from '@/components/players/CoupleDetails';
+import { isCoupleFormat } from '@/lib/couple';
 
 // Lazy-load heavy components that are only used conditionally
 const PlayerResultPopup = dynamic(() => import('@/components/auction/PlayerResultPopup').then(m => ({ default: m.PlayerResultPopup })), { ssr: false });
@@ -748,6 +749,8 @@ export default function AuctionPage({ params }: AuctionPageProps) {
   // A couple's own fields are the male member's: CoupleDetails shows both members instead.
   const roleDisplay = currentPlayer && !currentPlayer.partner ? getRoleDisplay(currentPlayer.role).trim() : '';
   const soloDetails = currentPlayer?.partner ? undefined : currentPlayer;
+  // What one auction lot is called on the idle screen.
+  const entryWord = isCoupleFormat(auctionData.tournament?.settings.format) ? 'couple' : 'player';
 
   // Sale corrections, for whoever runs the auction: from the live console and
   // from the complete screen.
@@ -1501,12 +1504,12 @@ export default function AuctionPage({ params }: AuctionPageProps) {
                     <p className="text-base sm:text-lg lg:text-xl mb-4">
                       {auctionRoom.status === 'waiting'
                         ? 'Click "Start" to begin the auction'
-                        : 'Loading next player...'}
+                        : `Loading next ${entryWord}...`}
                     </p>
                   ) : (
                     <div className="space-y-2">
                       <p className="text-base sm:text-lg lg:text-xl">
-                        Waiting for next player...
+                        Waiting for next {entryWord}...
                       </p>
                       <div className="flex items-center justify-center gap-2 text-sm text-slate-500">
                         <div className="w-2 h-2 bg-green-500 rounded-full" />

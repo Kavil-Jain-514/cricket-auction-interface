@@ -78,6 +78,8 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
   const labels = form?.labels ?? {};
   const approve = useMutation(api.registrations.approve);
   const reject = useMutation(api.registrations.reject);
+  const unapprove = useMutation(api.registrations.unapprove);
+  const unreject = useMutation(api.registrations.unreject);
   const bulkApprove = useMutation(api.registrations.bulkApprove);
   const markPaid = useMutation(api.registrations.markPaid);
   const setCategory = useMutation(api.registrations.setCategory);
@@ -96,7 +98,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
   // Couple tournaments: a couple entry's fee (absent = the solo fee).
   const coupleFee = couple ? (tournament?.settings.coupleRegistrationFee ?? fee) : fee;
   // Simple mode: a free tournament with no unpaid entries left from when it charged.
-  const free = fee === 0 && coupleFee === 0 && !(rows ?? []).some((r) => r.status === 'pending_payment');
+  const free = fee === 0 && coupleFee === 0 && !(rows ?? []).some((r) => r.status === 'pending_payment' || r.paymentPending);
   const filters = free ? FREE_FILTERS : FILTERS;
   const sorted = useMemo(() => sortByRegistered(rows ?? [], order), [rows, order]);
   const shown = useMemo(() => sorted.filter((r) => filter === 'all' || r.status === filter), [sorted, filter]);
@@ -247,6 +249,9 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button" onClick={() => setOpenId(r._id)} className="font-semibold text-left hover:underline underline-offset-2">{r.name}</button>
                   <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs text-slate-300">{free && r.status === 'paid' ? 'Waiting' : STATUS_LABEL[r.status]}</span>
+                  {r.status === 'approved' && r.paymentPending && (
+                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300">Payment pending</span>
+                  )}
                   {r.duplicate && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300">
                       <AlertTriangle className="w-3 h-3" /> Possible duplicate
@@ -336,10 +341,45 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
                   <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => { setReason(''); setRejecting({ id: r._id, name: r.name }); }} className="border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white">
                     Reject
                   </Button>
-                  <Button size="sm" disabled={busy !== null || r.status !== 'paid'} title={r.status !== 'paid' ? 'Waiting for the fee. Mark it paid first.' : undefined} onClick={() => run(r._id, () => approve({ registrationId: r._id }), `${r.name} added as a player`)}>
+                  <Button
+                    size="sm"
+                    disabled={busy !== null}
+                    title={r.status === 'pending_payment' ? 'Not paid yet: approved with a Payment pending tag until the fee comes in.' : undefined}
+                    onClick={() => run(r._id, () => approve({ registrationId: r._id }), r.status === 'pending_payment' ? `${r.name} added as a player (payment pending)` : `${r.name} added as a player`)}
+                  >
                     Approve
                   </Button>
                 </div>
+              )}
+              {r.status === 'approved' && (
+                <div className="flex gap-2">
+                  {r.paymentPending && (
+                    <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => run(r._id, () => markPaid({ registrationId: r._id }), `${r.name}'s fee marked received`)} className="border-green-700 bg-green-900/30 text-green-300 hover:bg-green-800/50 hover:text-white">
+                      Mark paid
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy !== null}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Unapprove ${r.name}?`,
+                        description: `${r.name} is removed from the player list and goes back for review. Changes made to the player since approval are lost.`,
+                        confirmText: 'Unapprove',
+                      });
+                      if (ok) await run(r._id, () => unapprove({ registrationId: r._id }), `${r.name} moved back for review`);
+                    }}
+                    className="border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white"
+                  >
+                    Unapprove
+                  </Button>
+                </div>
+              )}
+              {r.status === 'rejected' && (
+                <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => run(r._id, () => unreject({ registrationId: r._id }), `${r.name} moved back for review`)} className="border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white">
+                  Unreject
+                </Button>
               )}
             </li>
           ))}

@@ -70,7 +70,7 @@ const staffRows = async (t: T, tournamentId: Id<"tournaments">) =>
   (await t.run((ctx) => ctx.db.query("tournamentStaff").collect())).filter((s) => s.tournamentId === tournamentId);
 
 describe("registration admin (registrar)", () => {
-  test("reviews registrations: list, approve, reject, mark paid, category", async () => {
+  test("reviews registrations: list, approve, reject, mark paid, category, unapprove, unreject", async () => {
     const t = convexTest(schema, modules);
     const fx = await setup(t);
     const as = t.withIdentity(REGISTRAR);
@@ -85,6 +85,8 @@ describe("registration admin (registrar)", () => {
     await as.mutation(api.registrations.setCategory, { registrationId: fx.unpaid, categoryId: undefined });
     await as.mutation(api.registrations.reject, { registrationId: fx.other, reason: "Not local" });
     expect(await as.mutation(api.registrations.bulkApprove, { tournamentId: fx.tournamentId })).toMatchObject({ approved: 1 });
+    await as.mutation(api.registrations.unapprove, { registrationId: fx.ready });
+    await as.mutation(api.registrations.unreject, { registrationId: fx.other });
 
     const logs = await t.run((ctx) => ctx.db.query("auditLogs").collect());
     expect(logs.filter((l) => l.userId === fx.registrar).map((l) => l.action).sort()).toEqual([
@@ -92,6 +94,8 @@ describe("registration admin (registrar)", () => {
       "approve_registration",
       "mark_registration_paid",
       "reject_registration",
+      "unapprove_registration",
+      "unreject_registration",
     ]);
   });
 
@@ -316,12 +320,13 @@ describe("user-facing errors", () => {
   test("rule failures are ConvexErrors, so production shows the message, not 'Server Error'", async () => {
     const t = convexTest(schema, modules);
     const fx = await setup(t);
+    await t.withIdentity(OWNER).mutation(api.registrations.approve, { registrationId: fx.ready });
     const err = await t
       .withIdentity(OWNER)
-      .mutation(api.registrations.approve, { registrationId: fx.unpaid })
+      .mutation(api.registrations.approve, { registrationId: fx.ready })
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ConvexError);
-    expect((err as ConvexError<string>).data).toBe("Not paid yet");
+    expect((err as ConvexError<string>).data).toBe("Already approved");
   });
 
   test("access checks are ConvexErrors too", async () => {

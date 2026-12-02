@@ -89,6 +89,12 @@ export function RegistrationDetailsModal({ registration: r, labels, free, catego
                   <p className="font-semibold">{PAYMENT_LABEL[r.paymentMethod]}</p>
                 </div>
               )}
+              {r.status === 'approved' && r.paymentPending && (
+                <div>
+                  <span className="text-slate-500">Fee status</span>
+                  <p className="font-semibold text-amber-300">Payment pending</p>
+                </div>
+              )}
               {r.paymentRef && (
                 <div className="col-span-2">
                   <span className="text-slate-500">Payment reference</span>
