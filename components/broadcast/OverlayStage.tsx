@@ -22,6 +22,13 @@ export interface OverlayTeam {
   purseRemaining: number;
   purseSpent: number;
   playerCount: number;
+  /** The most this team may bid now (purse less the squad reserve), from the roster. */
+  maxAllowedBid?: number;
+  /** Squad slots still to fill. */
+  playersNeeded?: number;
+  isSquadFull?: boolean;
+  /** Set when a squad rule stops this team bidding on the current player. */
+  ruleBlock?: string | null;
 }
 
 export interface OverlayPlayer {
@@ -61,13 +68,15 @@ export interface OverlayView extends OverlayParams {
     // From the registration form (tournaments:getBranding).
     organizationLogoUrl?: string;
     sponsors?: OverlaySponsor[];
+    /** Couple tournaments say "couple" where others say "player". */
+    couple?: boolean;
   } | null;
   status: string;
   player: OverlayPlayer | null;
   basePrice: number;
   currentBid: number;
   isFirstBid: boolean;
-  leadingTeam: { name: string; logoUrl?: string; colorPrimary: string } | null;
+  leadingTeam: { _id?: string; name: string; logoUrl?: string; colorPrimary: string } | null;
   teams: OverlayTeam[];
   /** Squad size, for the teams panel's "players bought" count. */
   maxPlayersPerTeam?: number;
@@ -425,27 +434,116 @@ function idleText(status: string): string | null {
 }
 
 function FullLayout({ view }: { view: OverlayView }) {
-  const t = THEMES[view.theme];
-  const text = view.player ? null : idleText(view.status) ?? 'Next player coming up';
+  const text = view.player ? null : idleText(view.status) ?? `Next ${view.tournament?.couple ? 'couple' : 'player'} coming up`;
   return (
     <div className="flex-1 min-h-0 mt-6 flex items-stretch justify-center" data-full-layout>
       {view.player ? (
-        // Half photo, half details; the timer sits above the card in the header.
-        <div className={`w-full h-full grid grid-cols-2 gap-10 rounded-3xl p-8 ${t.panel}`}>
-          <PlayerAvatar name={view.player.name} photoUrl={view.player.photoUrl} size="3xl" priority className="rounded-3xl w-full! h-full! min-h-0" />
-          <div className="min-w-0 flex flex-col justify-center gap-6" data-player-details>
-            <h1 className="text-7xl font-extrabold leading-tight line-clamp-2 wrap-break-word">{view.player.name}</h1>
-            <PlayerChips view={view} />
-            <CoupleDetails player={view.player} compact className="text-3xl" />
-            <BidBlock view={view} />
-            <LeadingTeam view={view} />
-          </div>
-        </div>
+        <PlayerStage view={view} />
       ) : (
         <div className="self-center">
           <StatusCard view={view} text={text!} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** The player card, full screen until the first bid; then smaller, between the two halves of the team board. */
+function PlayerStage({ view }: { view: OverlayView }) {
+  const t = THEMES[view.theme];
+  const player = view.player!;
+  if (view.isFirstBid || view.teams.length === 0) {
+    return (
+      // Half photo, half details; the timer sits above the card in the header.
+      <div className={`w-full h-full grid grid-cols-2 gap-10 rounded-3xl p-8 ${t.panel}`}>
+        <PlayerAvatar name={player.name} photoUrl={player.photoUrl} size="3xl" priority className="rounded-3xl w-full! h-full! min-h-0" />
+        <div className="min-w-0 flex flex-col justify-center gap-6" data-player-details>
+          <h1 className="text-7xl font-extrabold leading-tight line-clamp-2 wrap-break-word">{player.name}</h1>
+          <PlayerChips view={view} />
+          <CoupleDetails player={player} compact className="text-3xl" />
+          <BidBlock view={view} />
+          <LeadingTeam view={view} />
+        </div>
+      </div>
+    );
+  }
+  // First half (rounded up) left of the card, the rest right of it.
+  const half = Math.ceil(view.teams.length / 2);
+  const rows = Math.max(half, 1);
+  return (
+    <div className="w-full h-full flex gap-6">
+      <TeamBoard view={view} teams={view.teams.slice(0, half)} rows={rows} side="left" />
+      <div
+        className={`w-[34%] shrink-0 h-full flex flex-col gap-4 rounded-3xl p-6 animate-in fade-in zoom-in-95 duration-500 ${t.panel}`}
+        data-compact-player
+      >
+        <PlayerAvatar name={player.name} photoUrl={player.photoUrl} size="3xl" priority className="rounded-2xl w-full! flex-1 h-auto! min-h-0" />
+        <h1 className="text-5xl font-extrabold leading-tight line-clamp-2 wrap-break-word">{player.name}</h1>
+        <PlayerChips view={view} />
+        <CoupleDetails player={player} compact className="text-2xl" />
+        <BidBlock view={view} />
+        <LeadingTeam view={view} />
+      </div>
+      <TeamBoard view={view} teams={view.teams.slice(half)} rows={rows} side="right" />
+    </div>
+  );
+}
+
+/** The max bid cell (team board and Teams panel): the amount, or why the team can't bid. */
+function boardMaxBid(team: OverlayTeam): { text: string; blocked: boolean } {
+  if (team.isSquadFull) return { text: 'Squad full', blocked: true };
+  if (team.ruleBlock) return { text: "Can't bid", blocked: true };
+  return { text: formatCurrency(team.maxAllowedBid ?? team.purseRemaining), blocked: false };
+}
+
+/**
+ * One side of the team board: a tile per team with its full name on top and
+ * purse left, players left and max bid underneath. Both sides use the same
+ * row count so their tiles line up.
+ */
+function TeamBoard({ view, teams, rows, side }: { view: OverlayView; teams: OverlayTeam[]; rows: number; side: 'left' | 'right' }) {
+  const t = THEMES[view.theme];
+  // Tighter text once there are many rows to fit.
+  const size = rows <= 5 ? 'lg' : rows <= 6 ? 'md' : 'sm';
+  const name = { lg: 'text-3xl', md: 'text-2xl', sm: 'text-xl' }[size];
+  const value = name;
+  const label = `${size === 'lg' ? 'text-sm' : 'text-xs'} font-semibold tracking-wider ${t.muted}`;
+  return (
+    <div
+      className={`flex-1 min-w-0 h-full grid gap-3 animate-in fade-in duration-700 ${side === 'left' ? 'slide-in-from-left-12' : 'slide-in-from-right-12'}`}
+      style={{ gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}
+      data-team-board={side}
+    >
+      {teams.map((team) => {
+        const leading = !view.isFirstBid && !!view.leadingTeam?._id && view.leadingTeam._id === team._id;
+        const maxBid = boardMaxBid(team);
+        const playersLeft =
+          team.playersNeeded ?? (view.maxPlayersPerTeam ? Math.max(0, view.maxPlayersPerTeam - team.playerCount) : null);
+        const stats = [
+          { label: 'PURSE LEFT', text: formatCurrency(team.purseRemaining), muted: false },
+          { label: 'PLAYERS LEFT', text: playersLeft === null ? '–' : String(playersLeft), muted: false },
+          { label: 'MAX BID', text: maxBid.text, muted: maxBid.blocked },
+        ];
+        return (
+          <div
+            key={team._id}
+            className={`min-h-0 overflow-hidden flex flex-col justify-center gap-1 rounded-2xl px-5 py-2 border-l-8 ${t.panel} ${leading ? 'ring-4 ring-yellow-400' : ''}`}
+            style={{ borderLeftColor: team.colorPrimary }}
+            data-team-row
+            {...(leading ? { 'data-leading-team-row': '' } : {})}
+          >
+            <span className={`font-bold leading-tight wrap-break-word ${name}`}>{team.name}</span>
+            <dl className="grid grid-cols-3 gap-3">
+              {stats.map((stat) => (
+                <div key={stat.label} className="flex flex-col">
+                  <dt className={label}>{stat.label}</dt>
+                  <dd className={`font-extrabold tabular-nums leading-tight ${value} ${stat.muted ? t.muted : ''}`}>{stat.text}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -457,7 +555,7 @@ function teamColumns(count: number): number {
   return 5;
 }
 
-/** Full-screen team table, opened from the Teams button: players bought and purse left. */
+/** Full-screen team table, opened from the Teams button: players bought, purse left and max bid. */
 export function TeamsPanel({ view, onClose }: { view: OverlayView; onClose: () => void }) {
   const t = THEMES[view.theme];
   const max = view.maxPlayersPerTeam;
@@ -509,6 +607,12 @@ export function TeamsPanel({ view, onClose }: { view: OverlayView; onClose: () =
                 <div className={`text-lg tabular-nums ${t.muted}`}>{`Spent ${formatCurrency(team.purseSpent)}`}</div>
               </div>
             </div>
+            {team.maxAllowedBid !== undefined && (
+              <div className="flex items-baseline justify-between gap-4" data-max-bid>
+                <span className={`text-lg font-semibold tracking-wider ${t.muted}`}>MAX BID</span>
+                <span className="text-3xl font-extrabold tabular-nums">{boardMaxBid(team).text}</span>
+              </div>
+            )}
           </div>
         ))}
       </div>

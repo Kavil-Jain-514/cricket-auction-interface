@@ -1,5 +1,6 @@
 "use client";
 
+import { isCoupleFormat } from '@/lib/couple';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
@@ -90,6 +91,7 @@ export function BroadcastOverlay({ roomId, theme, safe }: BroadcastOverlayProps)
                     footerText: settings?.footerText,
                     organizationLogoUrl: branding?.organizationLogoUrl,
                     sponsors: branding?.sponsors,
+                    couple: isCoupleFormat(settings?.format),
                   }
                 : null
             }
@@ -98,7 +100,7 @@ export function BroadcastOverlay({ roomId, theme, safe }: BroadcastOverlayProps)
             basePrice={basePrice}
             currentBid={liveData.currentBidAmount ?? basePrice}
             isFirstBid={recentBids.length === 0}
-            leadingTeam={leading ? { name: leading.name, logoUrl: leading.logoUrl, colorPrimary: leading.colorPrimary } : null}
+            leadingTeam={leading ? { _id: leading._id, name: leading.name, logoUrl: leading.logoUrl, colorPrimary: leading.colorPrimary } : null}
             teams={teams.map((team) => ({
               _id: team._id,
               name: team.name,
@@ -107,6 +109,10 @@ export function BroadcastOverlay({ roomId, theme, safe }: BroadcastOverlayProps)
               purseRemaining: team.purseRemaining,
               purseSpent: team.purseSpent,
               playerCount: team.playerCount,
+              maxAllowedBid: team.maxAllowedBid,
+              playersNeeded: team.playersNeeded,
+              isSquadFull: team.isSquadFull,
+              ruleBlock: team.ruleBlock,
             }))}
             maxPlayersPerTeam={settings?.maxPlayersPerTeam}
             countdown={countdown}
