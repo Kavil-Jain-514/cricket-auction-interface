@@ -8,6 +8,7 @@ import { BidTimerRing } from '@/components/auction/BidTimerRing';
 import type { BidCountdown } from '@/hooks/useBidCountdown';
 import { formatCurrency, getRoleDisplay } from '@/lib/utils';
 import type { OverlayParams } from '@/lib/overlayParams';
+import type { AuctionProgress } from '@/lib/auctionProgress';
 import { CoupleDetails } from '@/components/players/CoupleDetails';
 import { PlayerPhotos } from '@/components/players/PlayerPhotos';
 
@@ -85,6 +86,8 @@ export interface OverlayView extends OverlayParams {
   /** For the completion screen. */
   soldPlayers: OverlaySale[];
   stats: { total: number; sold: number; unsold: number };
+  /** "Player X / N" (lib/auctionProgress), so viewers know how many are left. */
+  progress?: AuctionProgress | null;
 }
 
 const THEMES = {
@@ -140,8 +143,9 @@ export function OverlayStage(view: OverlayView) {
       {/* Logo | timer (above the card) | Teams */}
       <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-4">
         <Branding view={view} />
-        <div className="col-start-2 self-center" data-header-timer>
+        <div className="col-start-2 self-center flex flex-col items-center gap-3" data-header-timer>
           {view.player && <Ring countdown={view.countdown} />}
+          <ProgressChip view={view} />
         </div>
         {view.teams.length > 0 && (
           <button
@@ -418,6 +422,45 @@ function PlayerChips({ view }: { view: OverlayView }) {
       {player?.battingBowlingHand && <span className={chip}>{player.battingBowlingHand}</span>}
       {player?.age ? <span className={chip}>{`${player.age} yrs`}</span> : null}
       <span className={`rounded-full px-5 py-1.5 text-2xl ${t.chip}`}>{`Base ${formatCurrency(view.basePrice)}`}</span>
+    </div>
+  );
+}
+
+/** How far the auction has got: "Player 12 / 80", or "Unsold Round 1 · Player 3 / 10". */
+function ProgressChip({ view }: { view: OverlayView }) {
+  const t = THEMES[view.theme];
+  const progress = view.progress;
+  if (!progress) return null;
+  const noun = view.tournament?.couple ? 'Couple' : 'Player';
+  return (
+    <div
+      className={`whitespace-nowrap rounded-full px-6 py-2 text-2xl font-bold tabular-nums ${
+        progress.unsold ? 'bg-linear-to-r from-red-600 to-orange-600 text-white shadow-2xl' : t.panel
+      }`}
+      data-auction-progress
+    >
+      {progress.unsold && <span className="mr-3 uppercase tracking-wide">{progress.label} ·</span>}
+      {`${noun} `}{progress.current} / {progress.total}
+    </div>
+  );
+}
+
+/** Full-screen card when the unsold round starts (as on the auction page). */
+export function OverlayUnsoldBanner({ theme, playersUp, couple }: { theme: OverlayView['theme']; playersUp: number; couple?: boolean }) {
+  const noun = couple ? 'couple' : 'player';
+  return (
+    <div
+      className={`absolute inset-0 z-50 flex items-center justify-center animate-in fade-in duration-500 ${theme === 'light' ? 'bg-white/40' : 'bg-black/50'}`}
+      data-unsold-round-banner
+    >
+      <div className="rounded-[48px] bg-linear-to-br from-red-600 via-orange-600 to-amber-500 px-32 py-20 text-center text-white shadow-2xl animate-in zoom-in-90 duration-500">
+        <p className="text-3xl font-semibold uppercase tracking-[0.3em] text-white/85">All {noun}s auctioned</p>
+        <h2 className="mt-6 text-9xl font-black leading-none tracking-tight">{couple ? 'UNSOLD COUPLES' : 'UNSOLD PLAYERS'}</h2>
+        <h2 className="mt-4 text-8xl font-black leading-none tracking-tight">AUCTION</h2>
+        <p className="mt-10 text-4xl font-semibold">
+          {playersUp}{` ${noun}${playersUp === 1 ? '' : 's'} up for re-auction`}
+        </p>
+      </div>
     </div>
   );
 }
