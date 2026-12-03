@@ -40,15 +40,17 @@ describe("PlayerAvatarCircle keeps the face visible", () => {
   });
 });
 
-describe("PlayerAvatar in a narrow box (a merged couple's half)", () => {
-  test("a Cloudinary photo is cropped around the face to the box's shape, at half the width", () => {
-    const html = renderToString(<PlayerAvatar name="Virat Kohli" photoUrl={CLOUD} size="3xl" cropAspect={0.5} />);
-    expect(html).toContain("g_auto:faces,ar_0.5,w_432");
-    expect(playerAvatarSrc(CLOUD, "3xl", 0.5)).toContain("g_auto:faces,ar_0.5,w_432");
+describe("PlayerAvatar fit=\"whole\" (a merged couple's half)", () => {
+  // A narrow crop gambles on face detection (a photo without a detectable
+  // face lost the person), so the half shows the usual square face crop whole.
+  test.each([["Cloudinary", CLOUD], ["Drive", DRIVE]])("a %s photo is shown whole over a blurred copy, at any size", (_kind, url) => {
+    const html = renderToString(<PlayerAvatar name="Virat Kohli" photoUrl={url} size="lg" fit="whole" />);
+    expect(html).toContain('data-photo-fit="whole"');
+    expect(html).toContain("object-contain");
   });
 
-  test("a photo that can't be face-cropped is shown whole at any size", () => {
-    const html = renderToString(<PlayerAvatar name="Virat Kohli" photoUrl={DRIVE} size="lg" cropAspect={0.5} wholeIfUncropped />);
-    expect(html).toContain('data-photo-fit="whole"');
+  test("it uses the same square face crop as everywhere else", () => {
+    const html = renderToString(<PlayerAvatar name="Virat Kohli" photoUrl={CLOUD} size="3xl" fit="whole" />);
+    expect(html).toContain("g_auto:faces,ar_1:1,w_864");
   });
 });

@@ -26,12 +26,13 @@ describe("PlayerPhotos", () => {
     expect(html).toContain(">A</div>");
   });
 
-  test("both faces stay visible: each half is face-cropped to its own shape, or shown whole", () => {
+  test("both faces stay visible: each half shows its square face crop whole, never trimmed to the narrow half", () => {
     const html = renderToString(
       <PlayerPhotos player={{ name: "Ravi & Arjun", photoUrl: RAVI, partner: { name: "Arjun", photoUrl: "https://lh3.googleusercontent.com/d/arjun" } }} size="lg" />,
     );
-    expect(html).toContain("g_auto:faces,ar_0.5");
-    expect(html).toContain('data-photo-fit="whole"');
+    expect(html).toContain("g_auto:faces,ar_1:1");
+    expect(html).not.toContain("ar_0.5");
+    expect(html.match(/data-photo-fit="whole"/g)).toHaveLength(2);
   });
 
   test("small boxes show the two photos without names", () => {

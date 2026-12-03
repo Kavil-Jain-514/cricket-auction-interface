@@ -2,7 +2,6 @@
 
 import { PlayerAvatar, playerAvatarBoxClass, type PlayerAvatarSize } from '@/components/ui/player-avatar';
 import { coupleMemberNames } from '@/lib/couple';
-import { HALF_PHOTO_ASPECT } from '@/lib/playerPhoto';
 import { cn } from '@/lib/utils';
 
 interface PlayerPhotosProps {
@@ -30,8 +29,7 @@ const CAPTION_TEXT: Partial<Record<PlayerAvatarSize, string>> = {
 /**
  * A player's photo. A couple merged from two solo players (players:mergeCouple)
  * shows both players' photos side by side in the same box, each with its
- * name and its face kept in view (face-cropped to the half's shape, or shown
- * whole if it can't be). Anyone else, including a couple that registered together (one photo),
+ * name and its face kept in view (its square face crop, shown whole). Anyone else, including a couple that registered together (one photo),
  * is a single PlayerAvatar as before.
  */
 export function PlayerPhotos({ player, size = 'md', className, showBorder = true, priority = false, captions }: PlayerPhotosProps) {
@@ -64,10 +62,10 @@ export function PlayerPhotos({ player, size = 'md', className, showBorder = true
             size={size}
             showBorder={false}
             priority={priority}
-            // Keep each face in view: crop around it to the half's tall shape,
-            // or show a photo that can't be face-cropped whole.
-            cropAspect={HALF_PHOTO_ASPECT}
-            wholeIfUncropped
+            // The usual square face crop, shown whole and centred in the tall
+            // half: a narrower crop relies on face detection, which can miss
+            // (or invent) a face and cut the player off.
+            fit="whole"
             className="h-full! w-full! rounded-none!"
           />
           {caption && (
