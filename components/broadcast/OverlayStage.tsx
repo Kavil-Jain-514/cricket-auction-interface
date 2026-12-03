@@ -40,8 +40,9 @@ export interface OverlayPlayer {
   age?: number;
   battingBowlingHand?: string;
   ranking?: number;
-  /** A couple's female member (couple tournaments); the fields above are the male member. */
-  partner?: { role?: string[]; age?: number; battingBowlingHand?: string; ranking?: number };
+  /** A couple's second member (couple tournaments); the fields above are the first member. */
+  gender?: 'male' | 'female';
+  partner?: { role?: string[]; age?: number; battingBowlingHand?: string; ranking?: number; name?: string; photoUrl?: string; gender?: 'male' | 'female' };
 }
 
 export interface OverlaySponsor {

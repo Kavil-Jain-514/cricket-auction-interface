@@ -7,11 +7,12 @@ import {
   requireTournamentRole,
 } from "./auth";
 import { syncTournamentAuctionCounts } from "./auctionCounts";
-import { normalizePhone, validateEntryFormat, validatePlayerFields, type Partner } from "./validation";
+import { normalizePhone, partnerLabel, validateEntryFormat, validatePlayerFields, type Partner } from "./validation";
 import { genderValidator, partnerValidator } from "./ruleValidators";
 import { toPublicPlayer } from "./projections";
 import { captainIdsOf, categoryFor, effectiveBasePrice } from "./bidRules";
 import { assertPlayerCapacity } from "./plans";
+import { isAllowedPlayerPhoto } from "./uploads";
 import type { Doc, Id } from "./_generated/dataModel";
 
 // Shared validator for T-shirt size — reused across create, bulkImport, and update
@@ -37,6 +38,17 @@ function unknownCategoryError(
   return categoryFor(categoryId, tournament.settings.categories)
     ? null
     : "Unknown category — add it in Tournament Settings first";
+}
+
+/**
+ * A partner photo that is new (not the one already stored) must be one of
+ * ours or a Drive link, like any player photo. Merges copy the partner's
+ * stored photo, which stays editable even if it predates the check.
+ */
+function partnerPhotoError(next: Partner | undefined, stored: Partner | undefined): string | null {
+  const url = next?.photoUrl;
+  if (!next || !url || url === stored?.photoUrl || isAllowedPlayerPhoto(url)) return null;
+  return `${partnerLabel(next)}: Upload the photo with the photo button, or link a Google Drive image`;
 }
 
 /** Fields a new player is created with (players:create, registration approval). */
@@ -79,6 +91,8 @@ export async function insertValidatedPlayer(
   if (errors.length > 0) throw new ConvexError(errors[0].message);
   const categoryError = unknownCategoryError(fields.categoryId, tournament);
   if (categoryError) throw new ConvexError(categoryError);
+  const photoError = partnerPhotoError(fields.partner, undefined);
+  if (photoError) throw new ConvexError(photoError);
   const format = validateEntryFormat(tournament, fields);
   if (!format.ok) throw new ConvexError(format.error);
 
@@ -427,6 +441,13 @@ export const update = mutation({
     // Checked only when it touches the format fields: unrelated edits keep
     // working on rows from before (e.g. a CSV import).
     let partner: Partner | undefined = undefined;
+    // A merged couple's partner name, photo and gender aren't on the edit form: keep them.
+    const partnerIn =
+      args.partner && player.partner
+        ? { name: player.partner.name, photoUrl: player.partner.photoUrl, gender: player.partner.gender, ...args.partner }
+        : args.partner;
+    const photoError = partnerPhotoError(partnerIn ?? undefined, player.partner);
+    if (photoError) throw new ConvexError(photoError);
     const touchesFormat = args.gender !== undefined || args.ranking !== undefined || args.partner !== undefined;
     if (touchesFormat) {
       const pick = <T,>(next: T | null | undefined, stored: T | undefined) => (next === undefined ? stored : (next ?? undefined));
@@ -434,7 +455,7 @@ export const update = mutation({
       const format = validateEntryFormat(tournament, {
         gender: pick(args.gender, player.gender),
         ranking: args.ranking ?? player.ranking,
-        partner: pick(args.partner, player.partner),
+        partner: pick(partnerIn, player.partner),
         role: Array.isArray(role) ? role : [role],
         phoneNumber: args.phoneNumber ?? player.phoneNumber,
       });
@@ -457,6 +478,8 @@ export const update = mutation({
     await ctx.db.patch(id, {
       ...updates,
       ...(args.phoneNumber !== undefined ? { phoneNumber } : {}),
+      // Without its partner a merged couple is a plain solo entry: nothing to split.
+      ...(args.partner === null ? { mergedFrom: undefined } : {}),
       updatedAt: Date.now(),
     });
 
@@ -546,6 +569,218 @@ export const deletePlayer = mutation({
     });
 
     return { success: true };
+  },
+});
+
+/** "Right" / "Left" (legacy rows) as the partner stores a hand. */
+function partnerHand(hand: Doc<"players">["battingBowlingHand"]): Partner["battingBowlingHand"] {
+  return hand === "Left" || hand === "Left-handed" ? "Left-handed" : "Right-handed";
+}
+
+const rolesOf = (role: Doc<"players">["role"]): string[] => (Array.isArray(role) ? role : [role]);
+
+/**
+ * Couple tournaments: merge two solo players (any genders) into one couple,
+ * so they are auctioned together. The first player's row (`playerId`) becomes
+ * the couple: it keeps its id, number, category and base price, and its name
+ * becomes "First & Second". The second becomes its partner, with name and
+ * photo. Both genders are kept when both players have one, else neither. The second's row is removed and saved on the
+ * couple (mergedFrom) for splitCouple. Both must be pending and neither a
+ * captain.
+ */
+export const mergeCouple = mutation({
+  args: { playerId: v.id("players"), partnerPlayerId: v.id("players") },
+  handler: async (ctx, args) => {
+    const first = await ctx.db.get(args.playerId);
+    if (!first) throw new ConvexError("Player not found");
+    const admin = await requireTournamentRole(ctx, first.tournamentId, OWNER_ONLY);
+
+    if (args.playerId === args.partnerPlayerId) throw new ConvexError("Choose two different players to merge");
+    const second = await ctx.db.get(args.partnerPlayerId);
+    if (!second) throw new ConvexError("Player not found");
+    if (second.tournamentId !== first.tournamentId) {
+      throw new ConvexError("Both players must be in the same tournament");
+    }
+    const tournament = await ctx.db.get(first.tournamentId);
+    if (!tournament) throw new ConvexError("Tournament not found");
+    if (tournament.settings.format !== "couple") {
+      throw new ConvexError("Players can only be merged in couple tournaments");
+    }
+    for (const p of [first, second]) {
+      if (p.partner) throw new ConvexError(`${p.name} is already a couple`);
+      if (p.auctionStatus !== "pending") {
+        throw new ConvexError(`${p.name} has already been in the auction. Only players who haven't been in the auction can be merged.`);
+      }
+    }
+    // A couple records both genders or neither: players added without one
+    // (older entries, imports) merge too, and no gender is made up.
+    const genders = first.gender && second.gender ? { first: first.gender, second: second.gender } : undefined;
+
+    const teams = await ctx.db
+      .query("teams")
+      .withIndex("by_tournament", (q) => q.eq("tournamentId", first.tournamentId))
+      .collect();
+    for (const p of [first, second]) {
+      const captainOf = teams.find((t) => t.captainPlayerId === p._id);
+      if (captainOf) throw new ConvexError(`${p.name} is ${captainOf.name}'s captain. Change the captain first.`);
+    }
+
+    // The couple as it will be must be valid, like one entered by hand.
+    const format = validateEntryFormat(tournament, {
+      gender: genders?.first,
+      ranking: first.ranking,
+      role: rolesOf(first.role),
+      phoneNumber: first.phoneNumber,
+      partner: {
+        name: second.name,
+        photoUrl: second.photoUrl,
+        gender: genders?.second,
+        phoneNumber: second.phoneNumber,
+        age: second.age,
+        role: rolesOf(second.role),
+        battingBowlingHand: partnerHand(second.battingBowlingHand),
+        tshirtSize: second.tshirtSize,
+        jerseyNumber: second.jerseyNumber,
+        ranking: second.ranking,
+      },
+    });
+    if (!format.ok) {
+      // Partner errors already name the partner; name the first player too.
+      const error = format.error.startsWith(`${second.name}: `) ? format.error : `${first.name}: ${format.error}`;
+      throw new ConvexError(`Can't merge: ${error}`);
+    }
+
+    // The second's registration (if any) now belongs to the couple, so it
+    // can't be unapproved from under it; splitCouple points it back.
+    const registration = await ctx.db
+      .query("registrations")
+      .withIndex("by_player", (q) => q.eq("playerId", second._id))
+      .first();
+    if (registration) await ctx.db.patch(registration._id, { playerId: first._id });
+
+    const {
+      _id,
+      _creationTime,
+      tournamentId: _tournament,
+      auctionStatus: _status,
+      updatedAt: _updated,
+      soldPrice: _price,
+      teamId: _team,
+      partner: _partner,
+      mergedFrom: _merged,
+      ...secondRow
+    } = second;
+    const name = `${first.name} & ${second.name}`;
+    const now = Date.now();
+    await ctx.db.patch(first._id, {
+      name,
+      gender: genders?.first,
+      partner: format.partner,
+      mergedFrom: {
+        name: first.name,
+        gender: first.gender,
+        mergedAt: now,
+        partnerPlayer: { ...secondRow, playerId: second._id, registrationId: registration?._id },
+      },
+      updatedAt: now,
+    });
+    await ctx.db.delete(second._id);
+
+    // One fewer entry in the pool.
+    await syncTournamentAuctionCounts(ctx, first.tournamentId);
+    await logAdminAction(ctx, {
+      userId: admin._id,
+      userEmail: admin.email,
+      action: "merge_couple",
+      targetType: "player",
+      targetId: first._id,
+      previousData: {
+        first: { playerId: first._id, name: first.name, playerNumber: first.playerNumber },
+        second: { playerId: second._id, name: second.name, playerNumber: second.playerNumber },
+      },
+      newData: { name },
+      tournamentId: first.tournamentId,
+    });
+
+    return { success: true as const, coupleId: first._id };
+  },
+});
+
+/**
+ * Undo mergeCouple while the couple is still pending: the kept row gets its
+ * name and gender back and loses the partner; the other player's row is created again
+ * from what was saved, with any edits made to the partner since, its old
+ * player number (or the next one if it was reused) and its registration.
+ */
+export const splitCouple = mutation({
+  args: { playerId: v.id("players") },
+  handler: async (ctx, args) => {
+    const couple = await ctx.db.get(args.playerId);
+    if (!couple) throw new ConvexError("Player not found");
+    const admin = await requireTournamentRole(ctx, couple.tournamentId, OWNER_ONLY);
+
+    const merged = couple.mergedFrom;
+    if (!merged || !couple.partner) {
+      throw new ConvexError("This couple wasn't made by merging two players, so it can't be split. Edit it to remove the partner instead.");
+    }
+    if (couple.auctionStatus !== "pending") {
+      throw new ConvexError(`${couple.name} has already been in the auction and can't be split`);
+    }
+    const tournament = await ctx.db.get(couple.tournamentId);
+    if (!tournament) throw new ConvexError("Tournament not found");
+
+    const players = await ctx.db
+      .query("players")
+      .withIndex("by_tournament", (q) => q.eq("tournamentId", couple.tournamentId))
+      .collect();
+    assertPlayerCapacity(tournament, players.length, 1);
+
+    const { playerId: oldId, registrationId, ...saved } = merged.partnerPlayer;
+    const numberTaken = players.some((p) => p.playerNumber === saved.playerNumber);
+    const nextNumber = players.reduce((max, p) => Math.max(max, p.playerNumber || 0), 0) + 1;
+    // Edits made to the partner while merged win over the saved copy.
+    const { name, photoUrl, gender, ...partnerFields } = couple.partner;
+    const now = Date.now();
+    const partnerId = await ctx.db.insert("players", {
+      ...saved,
+      ...partnerFields,
+      name: name ?? saved.name,
+      photoUrl: photoUrl ?? saved.photoUrl,
+      // Not recorded on a couple merged without genders: keep the saved one.
+      gender: gender ?? saved.gender,
+      tournamentId: couple.tournamentId,
+      playerNumber: saved.playerNumber !== undefined && numberTaken ? nextNumber : saved.playerNumber,
+      // A category deleted meanwhile: fall back to the tournament's price.
+      categoryId: unknownCategoryError(saved.categoryId, tournament) ? undefined : saved.categoryId,
+      auctionStatus: "pending",
+      updatedAt: now,
+    });
+    await ctx.db.patch(couple._id, {
+      name: merged.name,
+      gender: merged.gender,
+      partner: undefined,
+      mergedFrom: undefined,
+      updatedAt: now,
+    });
+
+    const registration = registrationId ? await ctx.db.get(registrationId) : null;
+    if (registration && registration.playerId === couple._id) {
+      await ctx.db.patch(registration._id, { playerId: partnerId });
+    }
+
+    await syncTournamentAuctionCounts(ctx, couple.tournamentId);
+    await logAdminAction(ctx, {
+      userId: admin._id,
+      userEmail: admin.email,
+      action: "split_couple",
+      targetType: "player",
+      targetId: couple._id,
+      previousData: { name: couple.name, mergedPlayerId: oldId },
+      newData: { firstName: merged.name, secondName: name ?? saved.name, secondPlayerId: partnerId },
+      tournamentId: couple.tournamentId,
+    });
+
+    return { success: true as const, partnerId };
   },
 });
 

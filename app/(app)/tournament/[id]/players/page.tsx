@@ -6,7 +6,7 @@ import { useQuery, useMutation } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { Doc, Id } from '@/convex/_generated/dataModel';
 import Link from 'next/link';
-import { ArrowLeft, Plus, Upload, Users, Trash2, AlertTriangle, Download, Eye, X, Search } from 'lucide-react';
+import { ArrowLeft, Plus, Upload, Users, Trash2, AlertTriangle, Download, Eye, X, Search, Heart } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Navbar } from '@/components/layout/Navbar';
@@ -14,6 +14,8 @@ import { PlayerCard } from '@/components/players/PlayerCard';
 import { PlayerImport } from '@/components/players/PlayerImport';
 import { PlayerForm } from '@/components/players/PlayerForm';
 import { PlayerDetailsModal } from '@/components/players/PlayerDetailsModal';
+import { MergeCoupleDialog } from '@/components/players/MergeCoupleDialog';
+import { isCoupleFormat } from '@/lib/couple';
 import { toast } from 'sonner';
 import { getErrorMessage, getRoles, getRoleDisplay } from '@/lib/utils';
 import jsPDF from 'jspdf';
@@ -31,6 +33,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
   const tournamentId = id as Id<"tournaments">;
   const [showImport, setShowImport] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showMerge, setShowMerge] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [filterRole, setFilterRole] = useState<string>('all');
@@ -43,6 +46,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
   const teams = useQuery(api.teams.listByTournament, { tournamentId });
   const deleteAllPlayers = useMutation(api.players.deleteAllByTournament);
   const { canManage } = useTournamentRole(tournamentId);
+  const coupleFormat = isCoupleFormat(tournament?.settings.format);
 
   // Get team name for a player
   const getTeamName = useCallback((teamId?: Id<"teams">) => {
@@ -69,6 +73,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
     // Search by name, player number, phone, or jersey name.
     const searchMatch = normalizedQuery === '' || [
       p.name,
+      p.partner?.name ?? '',
       p.playerNumber != null ? `#${p.playerNumber}` : '',
       p.playerNumber != null ? String(p.playerNumber) : '',
       p.phoneNumber ?? '',
@@ -525,6 +530,16 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
               )}
               {canManage && (
                 <>
+                  {coupleFormat && stats.pending > 1 && (
+                    <Button
+                      variant="outline"
+                      onClick={() => setShowMerge(true)}
+                      className="border-pink-500/50 text-pink-300 hover:bg-pink-500/10 hover:text-pink-200 h-11 px-3 sm:px-4 text-sm"
+                    >
+                      <Heart className="w-4 h-4 sm:mr-2" />
+                      <span className="hidden sm:inline">Merge Couple</span>
+                    </Button>
+                  )}
                   <Button variant="outline" onClick={() => setShowImport(true)} className="h-11 px-3 sm:px-4 text-sm">
                     <Upload className="w-4 h-4 sm:mr-2" />
                     <span className="hidden sm:inline">Import Excel</span>
@@ -787,6 +802,15 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
               </div>
             </div>
           </div>
+        )}
+
+        {/* Merge two solo players into a couple (couple tournaments) */}
+        {showMerge && allPlayers && (
+          <MergeCoupleDialog
+            players={allPlayers}
+            captainPlayerIds={captainPlayerIds}
+            onClose={() => setShowMerge(false)}
+          />
         )}
 
         {/* Add Player Form */}

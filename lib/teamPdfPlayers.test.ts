@@ -71,6 +71,20 @@ describe("buildTeamPdfPlayers — couple tournaments", () => {
     expect(rows[1]).not.toHaveProperty("partner");
   });
 
+  test("a merged couple of any pair prints each member's own gender and the partner's name", () => {
+    const merged: PdfSourcePlayer = {
+      ...sold, _id: "m", name: "Ravi & Arjun", gender: "male", ranking: 8,
+      partner: { ...partner, name: "Arjun", gender: "male" },
+    };
+    const [row] = buildTeamPdfPlayers(team, [merged], { couple: true });
+    expect(row).toMatchObject({ gender: "Male", partner: { name: "Arjun", gender: "Male" } });
+
+    // Merged without genders: none is made up.
+    const unknown: PdfSourcePlayer = { ...merged, gender: undefined, partner: { ...partner, name: "Arjun" } };
+    const [plain] = buildTeamPdfPlayers(team, [unknown], { couple: true });
+    expect(plain).toMatchObject({ gender: "", partner: { name: "Arjun", gender: "" } });
+  });
+
   test("standard tournaments get exactly the old rows", () => {
     const rows = buildTeamPdfPlayers(team, [couple]);
     expect(rows).toStrictEqual([
