@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import { getErrorMessage, getRoles, getRoleDisplay } from '@/lib/utils';
 import jsPDF from 'jspdf';
 import { loadPdfImage, mapWithConcurrency, pdfImageFormat } from '@/lib/pdfImages';
+import { pdfPlayerCards, type PdfPlayerCard } from '@/lib/playerPdfCards';
 import { drawContainedImage, drawSponsorGrid, loadPdfBranding, sponsorGridHeight } from '@/lib/pdfBranding';
 
 const PDF_IMAGE_CONCURRENCY = 6;
@@ -151,6 +152,11 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
 
       // Card dimensions - 3 columns × 9 rows = 27 players per page
       const cols = 3;
+      // Every person's own card: a merged couple is two cards side by side
+      // (null = an empty cell that keeps a pair in one row).
+      const cells = pdfPlayerCards(playersToExport, cols);
+      const cards = cells.filter((c): c is PdfPlayerCard => c !== null);
+      const showRanking = isCoupleFormat(tournament?.settings.format);
       const rows = 9;
       const cardsPerPage = cols * rows; // 27
       const cardWidth = (contentWidth - (cols - 1) * colGap) / cols;
@@ -162,14 +168,14 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       // Load player photos a few at a time (Cloudinary direct, Drive via the
       // proxy), cropped around the face to the photo box's shape.
       await mapWithConcurrency(
-        playersToExport.filter(p => p.photoUrl),
+        cards.filter(c => c.photoUrl),
         PDF_IMAGE_CONCURRENCY,
-        async (p) => {
-          const dataUrl = await loadPdfImage(p.photoUrl!, { aspect: photoWidth / cardHeight });
-          if (dataUrl) imageCache[p._id] = dataUrl;
+        async (c) => {
+          const dataUrl = await loadPdfImage(c.photoUrl!, { aspect: photoWidth / cardHeight });
+          if (dataUrl) imageCache[c.key] = dataUrl;
         },
       );
-      const missingPhotos = playersToExport.filter(p => p.photoUrl && !imageCache[p._id]).length;
+      const missingPhotos = cards.filter(c => c.photoUrl && !imageCache[c.key]).length;
 
 
       // Helper to draw tournament header
@@ -248,7 +254,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       };
 
       // Helper to draw a player card
-      const drawPlayerCard = (player: Doc<"players">, x: number, y: number) => {
+      const drawPlayerCard = (player: PdfPlayerCard, x: number, y: number) => {
         const primaryRole = getRoles(player.role)[0];
         const hasRole = Boolean(primaryRole && primaryRole.trim());
         const roleColor = primaryRole === 'Batter' ? [59, 130, 246] : // blue
@@ -277,9 +283,9 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
         const actualPhotoWidth = photoWidth;
         const actualPhotoHeight = cardHeight;
 
-        if (imageCache[player._id]) {
+        if (imageCache[player.key]) {
           try {
-            const imgData = imageCache[player._id];
+            const imgData = imageCache[player.key];
             const imgFormat = pdfImageFormat(imgData) ?? 'JPEG';
             pdf.addImage(imgData, imgFormat, photoX, photoY, actualPhotoWidth, actualPhotoHeight);
 
@@ -307,7 +313,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
         }
 
         // Captain badge - top-right of photo ("C" tag)
-        if (captainPlayerIds.has(player._id)) {
+        if (captainPlayerIds.has(player.playerId as Id<"players">)) {
           const badgeSize = 4.5;
           const badgeX = photoX + actualPhotoWidth - badgeSize;
           const badgeY = photoY;
@@ -359,20 +365,35 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
           pdf.text(roleDisplayText, textX + 2, roleBadgeY + 3);
         }
 
-        // Player Batting/Bowling Hand
+        // Player Batting/Bowling Hand, and the ranking in couple tournaments
         pdf.setFontSize(6);
         pdf.setFont('helvetica', 'normal');
         pdf.setTextColor(51, 65, 85); // slate-700
-        pdf.text(`${player.battingBowlingHand}`, textX, y + 18.5 + linesOffset);
+        const rankText = showRanking && player.ranking !== undefined ? `Rank ${player.ranking}` : '';
+        const handLine = [player.battingBowlingHand, rankText].filter(Boolean).join('  |  ');
+        pdf.text(handLine, textX, y + 18.5 + linesOffset);
 
+        // Merged couple: both cards carry the couple's number and this tag.
+        if (player.merged) {
+          const tag = 'MERGED';
+          pdf.setFontSize(5.5);
+          pdf.setFont('helvetica', 'bold');
+          const tagWidth = pdf.getTextWidth(tag) + 3;
+          const tagX = x + cardWidth - tagWidth - 1.5;
+          const tagY = y + cardHeight - 4.8; // bottom-right, under a two-line name's hand line
+          pdf.setFillColor(219, 39, 119); // pink-600
+          pdf.roundedRect(tagX, tagY, tagWidth, 4, 0.8, 0.8, 'F');
+          pdf.setTextColor(255, 255, 255);
+          pdf.text(tag, tagX + 1.5, tagY + 2.9);
+        }
       };
 
       // Draw each page
-      const playerPages = Math.ceil(playersToExport.length / cardsPerPage);
+      const playerPages = Math.ceil(cells.length / cardsPerPage);
 
       // Sponsors go under the last page's cards if they fit, else on a page of their own.
       const sponsorsHeight = sponsorGridHeight(branding.sponsors.length, contentWidth, PDF_SPONSOR_LAYOUT);
-      const lastPageRows = Math.ceil((playersToExport.length - (playerPages - 1) * cardsPerPage) / cols);
+      const lastPageRows = Math.ceil((cells.length - (playerPages - 1) * cardsPerPage) / cols);
       const lastPageBottom = headerHeight + lastPageRows * (cardHeight + rowGap);
       const sponsorsOnLastPage = sponsorsHeight > 0 && lastPageBottom + 4 + sponsorsHeight <= pageHeight - margin;
       const totalPages = playerPages + (sponsorsHeight > 0 && !sponsorsOnLastPage ? 1 : 0);
@@ -386,10 +407,11 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
 
         // Draw player cards
         const startIdx = page * cardsPerPage;
-        const endIdx = Math.min(startIdx + cardsPerPage, playersToExport.length);
+        const endIdx = Math.min(startIdx + cardsPerPage, cells.length);
 
         for (let i = startIdx; i < endIdx; i++) {
-          const player = playersToExport[i];
+          const player = cells[i];
+          if (!player) continue; // an empty cell keeping a merged pair together
           const cardIndex = i - startIdx;
           const col = cardIndex % cols;
           const row = Math.floor(cardIndex / cols);
@@ -415,7 +437,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       const captainSuffix = includeCaptains ? 'All_Players' : 'Players_No_Captains';
       const fileName = `${tournament?.name?.replace(/\s+/g, '_') || 'Tournament'}_${captainSuffix}.pdf`;
       pdf.save(fileName);
-      toast.success(`Downloaded ${playersToExport.length} players as PDF`);
+      toast.success(`Downloaded ${cards.length} players as PDF`);
       if (missingPhotos > 0) {
         toast.warning(`${missingPhotos} player photo${missingPhotos === 1 ? '' : 's'} could not be loaded. Check that their links are public.`);
       }

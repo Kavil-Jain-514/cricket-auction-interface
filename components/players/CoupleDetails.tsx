@@ -1,6 +1,5 @@
 import { coupleMemberGenders, coupleMemberNames, coupleTypeLabel } from '@/lib/couple';
 import { cn } from '@/lib/utils';
-import { PlayerAvatar } from '@/components/ui/player-avatar';
 
 interface Member {
   role?: string | string[];
@@ -20,7 +19,7 @@ interface PartnerMember extends Member {
 }
 
 interface CoupleDetailsProps {
-  /** A player or registration: its own fields are the first member (male, for a registered couple). */
+  /** A player or registration: its own fields are the first member (male, for a registered couple). Photos: PlayerPhotos. */
   player: Member & { name?: string; gender?: 'male' | 'female'; partner?: PartnerMember };
   /** One short line per member, for tight spaces (overlay, cards). */
   compact?: boolean;
@@ -63,15 +62,10 @@ export function CoupleDetails({ player, compact = false, showPhones = false, cla
         { key: 'first', label: genders.first, className: 'text-sky-300', parts: memberParts(player, compact, showPhones) },
         { key: 'second', label: genders.second, className: 'text-pink-300', parts: memberParts(partner, compact, showPhones) },
       ];
-  // A merged partner's own photo, beside its line (the row's photo is the first member's).
-  const partnerPhoto = !compact && merged;
   return (
     <dl className={cn(compact ? 'space-y-0.5 text-xs' : 'space-y-1 text-sm', className)}>
       {rows.map((row) => (
         <div key={row.key} className="flex min-w-0 items-center gap-1.5">
-          {row.key === 'second' && partnerPhoto && (
-            <PlayerAvatar name={row.label} photoUrl={partner.photoUrl} size="sm" className="shrink-0" />
-          )}
           <dt className={cn('min-w-0 shrink-0 truncate font-semibold', merged && 'max-w-[45%]', row.className)}>{row.label}</dt>
           <dd className="min-w-0 truncate text-slate-300">{row.parts.join(' · ') || '—'}</dd>
         </div>

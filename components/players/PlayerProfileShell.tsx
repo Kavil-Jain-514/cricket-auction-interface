@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, User, Shirt, Phone } from 'lucide-react';
-import { PlayerAvatar } from '@/components/ui/player-avatar';
+import { PlayerPhotos } from '@/components/players/PlayerPhotos';
 import { getRoles } from '@/lib/utils';
 
 const roleColors: Record<string, { bg: string; text: string; border: string }> = {
@@ -18,6 +18,8 @@ const roleColors: Record<string, { bg: string; text: string; border: string }> =
 export interface PlayerProfile {
   name: string;
   photoUrl?: string;
+  /** A merged couple's second player: both photos are shown. */
+  partner?: { name?: string; photoUrl?: string };
   role: string | string[];
   age?: number;
   battingBowlingHand?: string;
@@ -82,10 +84,10 @@ export function PlayerProfileShell({ profile, badge, onClose, children }: Player
             {/* Player avatar positioned at bottom of header */}
             <div className="absolute -bottom-12 left-1/2 -translate-x-1/2">
               <div className="p-1.5 bg-slate-900 rounded-2xl">
-                <PlayerAvatar
-                  name={profile.name}
-                  photoUrl={profile.photoUrl}
+                <PlayerPhotos
+                  player={profile}
                   size="2xl"
+                  captions={false}
                   className="w-24! h-24! sm:w-28! sm:h-28!"
                 />
               </div>

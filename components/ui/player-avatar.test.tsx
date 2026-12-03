@@ -39,3 +39,16 @@ describe("PlayerAvatarCircle keeps the face visible", () => {
     expect(renderToString(<PlayerAvatarCircle name="Virat Kohli" photoUrl={DRIVE} size="md" />)).toContain("object-[50%_25%]");
   });
 });
+
+describe("PlayerAvatar in a narrow box (a merged couple's half)", () => {
+  test("a Cloudinary photo is cropped around the face to the box's shape, at half the width", () => {
+    const html = renderToString(<PlayerAvatar name="Virat Kohli" photoUrl={CLOUD} size="3xl" cropAspect={0.5} />);
+    expect(html).toContain("g_auto:faces,ar_0.5,w_432");
+    expect(playerAvatarSrc(CLOUD, "3xl", 0.5)).toContain("g_auto:faces,ar_0.5,w_432");
+  });
+
+  test("a photo that can't be face-cropped is shown whole at any size", () => {
+    const html = renderToString(<PlayerAvatar name="Virat Kohli" photoUrl={DRIVE} size="lg" cropAspect={0.5} wholeIfUncropped />);
+    expect(html).toContain('data-photo-fit="whole"');
+  });
+});

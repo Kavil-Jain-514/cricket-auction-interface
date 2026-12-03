@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { Trophy, Pause, Users, X } from 'lucide-react';
-import { PlayerAvatar } from '@/components/ui/player-avatar';
 import { TeamLogo } from '@/components/ui/team-logo';
 import { ImgWithFallback } from '@/components/ui/img-with-fallback';
 import { BidTimerRing } from '@/components/auction/BidTimerRing';
@@ -10,6 +9,7 @@ import type { BidCountdown } from '@/hooks/useBidCountdown';
 import { formatCurrency, getRoleDisplay } from '@/lib/utils';
 import type { OverlayParams } from '@/lib/overlayParams';
 import { CoupleDetails } from '@/components/players/CoupleDetails';
+import { PlayerPhotos } from '@/components/players/PlayerPhotos';
 
 export const STAGE_WIDTH = 1920;
 export const STAGE_HEIGHT = 1080;
@@ -457,7 +457,7 @@ function PlayerStage({ view }: { view: OverlayView }) {
     return (
       // Half photo, half details; the timer sits above the card in the header.
       <div className={`w-full h-full grid grid-cols-2 gap-10 rounded-3xl p-8 ${t.panel}`}>
-        <PlayerAvatar name={player.name} photoUrl={player.photoUrl} size="3xl" priority className="rounded-3xl w-full! h-full! min-h-0" />
+        <PlayerPhotos player={player} size="3xl" priority className="rounded-3xl w-full! h-full! min-h-0" />
         <div className="min-w-0 flex flex-col justify-center gap-6" data-player-details>
           <h1 className="text-7xl font-extrabold leading-tight line-clamp-2 wrap-break-word">{player.name}</h1>
           <PlayerChips view={view} />
@@ -478,7 +478,7 @@ function PlayerStage({ view }: { view: OverlayView }) {
         className={`w-[34%] shrink-0 h-full flex flex-col gap-4 rounded-3xl p-6 animate-in fade-in zoom-in-95 duration-500 ${t.panel}`}
         data-compact-player
       >
-        <PlayerAvatar name={player.name} photoUrl={player.photoUrl} size="3xl" priority className="rounded-2xl w-full! flex-1 h-auto! min-h-0" />
+        <PlayerPhotos player={player} size="3xl" priority className="rounded-2xl w-full! flex-1 h-auto! min-h-0" />
         <h1 className="text-5xl font-extrabold leading-tight line-clamp-2 wrap-break-word">{player.name}</h1>
         <PlayerChips view={view} />
         <CoupleDetails player={player} compact className="text-2xl" />

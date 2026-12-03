@@ -17,6 +17,21 @@ interface PlayerAvatarProps {
    * of lingering on the initials fallback. (P1-4)
    */
   priority?: boolean;
+  /**
+   * Width / height of the box when it isn't square (a merged couple's half,
+   * PlayerPhotos): Cloudinary crops around the face to that shape, so the
+   * face isn't trimmed off when the photo is fitted. Default square.
+   */
+  cropAspect?: number;
+  /** Show a photo Cloudinary can't crop (a Drive link) whole at any size, never trimmed. */
+  wholeIfUncropped?: boolean;
+}
+
+export type PlayerAvatarSize = 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl';
+
+/** The box PlayerAvatar draws at `size`, for layouts that fill the same box (PlayerPhotos). */
+export function playerAvatarBoxClass(size: PlayerAvatarSize, showBorder = true): string {
+  return cn(sizeClasses[size], showBorder && borderSizeClasses[size], showBorder && 'border-slate-600');
 }
 
 const sizeClasses = {
@@ -54,12 +69,16 @@ const borderSizeClasses = {
  */
 const WHOLE_FROM: ReadonlySet<keyof typeof sizeWidths> = new Set(['xl', '2xl', '3xl']);
 
-/** The exact image URL PlayerAvatar requests at `size` — for preloading. */
+/** The exact image URL PlayerAvatar requests at `size` (and `cropAspect`) — for preloading. */
 export function playerAvatarSrc(
   photoUrl: string | null | undefined,
   size: keyof typeof sizeWidths,
+  cropAspect?: number,
 ): string | undefined {
-  return facePhotoUrl(photoUrl, sizeWidths[size]);
+  if (cropAspect === undefined) return facePhotoUrl(photoUrl, sizeWidths[size]);
+  // A narrower box needs proportionally fewer pixels across.
+  const width = Math.round(sizeWidths[size] * Math.min(1, cropAspect));
+  return facePhotoUrl(photoUrl, width, String(Math.round(cropAspect * 100) / 100));
 }
 
 /**
@@ -67,17 +86,17 @@ export function playerAvatarSrc(
  * Cloudinary refuses the transform, so a player never drops to initials
  * just because the crop failed.
  */
-function photoCandidates(photoUrl: string | null | undefined, size: keyof typeof sizeWidths): string[] {
+function photoCandidates(photoUrl: string | null | undefined, size: keyof typeof sizeWidths, cropAspect?: number): string[] {
   const plain = optimizeImageUrl(photoUrl, sizeWidths[size]);
-  const first = playerAvatarSrc(photoUrl, size);
+  const first = playerAvatarSrc(photoUrl, size, cropAspect);
   return [first, plain].filter((u, i, all): u is string => !!u && all.indexOf(u) === i);
 }
 
 /** The photo to show, stepping to the next candidate when one fails to load. */
-function usePhotoSrc(photoUrl: string | null | undefined, size: keyof typeof sizeWidths) {
+function usePhotoSrc(photoUrl: string | null | undefined, size: keyof typeof sizeWidths, cropAspect?: number) {
   // Keyed by URL so a failure on one player doesn't stick to the next one.
   const [failed, setFailed] = useState<string[]>([]);
-  const src = photoCandidates(photoUrl, size).find((u) => !failed.includes(u));
+  const src = photoCandidates(photoUrl, size, cropAspect).find((u) => !failed.includes(u));
   const onError = () => {
     if (src) setFailed((f) => [...f, src]);
   };
@@ -91,11 +110,13 @@ export function PlayerAvatar({
   className,
   showBorder = true,
   priority = false,
+  cropAspect,
+  wholeIfUncropped = false,
 }: PlayerAvatarProps) {
   const initials = getPlayerInitials(name);
-  const { src, onError } = usePhotoSrc(photoUrl, size);
-  // Photos Cloudinary can't crop are shown whole in the bigger boxes.
-  const showWhole = WHOLE_FROM.has(size) && !canFaceCrop(photoUrl);
+  const { src, onError } = usePhotoSrc(photoUrl, size, cropAspect);
+  // Photos Cloudinary can't crop are shown whole in the bigger boxes (or always, when asked).
+  const showWhole = (wholeIfUncropped || WHOLE_FROM.has(size)) && !canFaceCrop(photoUrl);
   const imgProps = {
     referrerPolicy: 'no-referrer' as const,
     fetchPriority: priority ? ('high' as const) : undefined,

@@ -4,13 +4,15 @@ import { Trophy, XCircle } from 'lucide-react';
 import { useEffect } from 'react';
 import { ImgWithFallback } from '@/components/ui/img-with-fallback';
 import { formatCurrency } from '@/lib/utils';
-import { PlayerAvatar } from '@/components/ui/player-avatar';
+import { PlayerPhotos } from '@/components/players/PlayerPhotos';
 import { TeamLogo } from '@/components/ui/team-logo';
 
 interface PlayerResultPopupProps {
   show: boolean;
   playerName: string;
   playerPhotoUrl?: string;
+  /** A merged couple's second player: both photos are shown. */
+  partnerPhoto?: { name: string; photoUrl?: string };
   teamName: string | null;
   teamLogoUrl?: string;
   tournamentLogoUrl?: string;
@@ -28,6 +30,7 @@ export function PlayerResultPopup({
   show,
   playerName,
   playerPhotoUrl,
+  partnerPhoto,
   teamName,
   teamLogoUrl,
   tournamentLogoUrl,
@@ -46,6 +49,9 @@ export function PlayerResultPopup({
   }, [show, interactive, onClose]);
 
   if (!show) return null;
+
+  // A merged couple shows both players' photos (PlayerPhotos).
+  const photoPlayer = { name: playerName, photoUrl: playerPhotoUrl, partner: partnerPhoto };
 
   // Static on purpose: no confetti, spinning logo or pulsing text.
   return (
@@ -66,7 +72,7 @@ export function PlayerResultPopup({
             </div>
             <h1 className="text-8xl font-bold mb-6 text-yellow-400">SOLD!</h1>
             <div className="space-y-4">
-              <PlayerAvatar name={playerName} photoUrl={playerPhotoUrl} size={avatarSize} className="mx-auto rounded-2xl" />
+              <PlayerPhotos player={photoPlayer} size={avatarSize} className="mx-auto rounded-2xl" />
               <p className="text-4xl font-bold text-white">{playerName}</p>
               <div className="flex items-center justify-center gap-3">
                 <TeamLogo name={teamName || ''} logoUrl={teamLogoUrl} primaryColor={teamColor} size="lg" />
@@ -82,12 +88,7 @@ export function PlayerResultPopup({
             <XCircle className="w-32 h-32 text-red-500 mx-auto mb-6" />
             <h1 className="text-8xl font-bold mb-6 text-red-500">UNSOLD</h1>
             <div className="space-y-4">
-              <PlayerAvatar
-                name={playerName}
-                photoUrl={playerPhotoUrl}
-                size={avatarSize}
-                className="mx-auto rounded-2xl grayscale opacity-75"
-              />
+              <PlayerPhotos player={photoPlayer} size={avatarSize} className="mx-auto rounded-2xl grayscale opacity-75" />
               <p className="text-4xl font-bold text-white">{playerName}</p>
               <p className="text-2xl text-slate-400">Base Price: {formatCurrency(amount)}</p>
               <p className="text-lg text-slate-500 mt-4">No bids received</p>

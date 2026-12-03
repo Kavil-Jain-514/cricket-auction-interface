@@ -33,6 +33,13 @@ export function facePhotoUrl(url: string | null | undefined, width: number, aspe
 }
 
 /**
+ * Width / height of each half of a merged couple's photo box (PlayerPhotos):
+ * each player's photo is face-cropped to this tall shape, so both faces stay
+ * in view side by side.
+ */
+export const HALF_PHOTO_ASPECT = 0.5;
+
+/**
  * Tailwind object-position for photos we can't crop server side: faces sit in
  * the upper third of most player photos, so trim mostly from the bottom.
  */

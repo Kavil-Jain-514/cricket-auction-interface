@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { useMutation } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { toast } from 'sonner';
-import { PlayerAvatar } from '@/components/ui/player-avatar';
+import { PlayerPhotos } from '@/components/players/PlayerPhotos';
 import { useTournamentRole } from '@/hooks/useTournamentRole';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { CategoryChip } from './CategoryChip';
@@ -105,11 +105,7 @@ export function PlayerCard({ player, onClick, isCaptain, categories }: PlayerCar
         {/* Player Avatar */}
         <div className="flex items-start gap-2.5 sm:gap-3 mb-3">
           <div className="relative shrink-0">
-            <PlayerAvatar
-              name={player.name}
-              photoUrl={player.photoUrl}
-              size="lg"
-            />
+            <PlayerPhotos player={player} size="lg" />
             {isCaptain && (
               <span
                 title="Team Captain"

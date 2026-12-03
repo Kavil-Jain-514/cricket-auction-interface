@@ -8,6 +8,7 @@ import { Id } from '@/convex/_generated/dataModel';
 import { bidTimerSeconds } from '@/convex/bidRules';
 import { useBidCountdown } from '@/hooks/useBidCountdown';
 import { playerAvatarSrc } from '@/components/ui/player-avatar';
+import { HALF_PHOTO_ASPECT } from '@/lib/playerPhoto';
 import type { OverlayParams } from '@/lib/overlayParams';
 import { OverlayStage, STAGE_HEIGHT, STAGE_WIDTH } from './OverlayStage';
 import { OverlayResult } from './OverlayResult';
@@ -218,13 +219,17 @@ function useSaleStinger(event: SaleEvent | null | undefined): SaleEvent | null {
  * a blank photo popping in. The next player is picked at random server-side,
  * so the current one is the earliest image we can know about.
  */
-function useReadyPlayer<P extends { _id: string; photoUrl?: string }>(
+function useReadyPlayer<P extends { _id: string; photoUrl?: string; partner?: { name?: string; photoUrl?: string } }>(
   player: P | null,
   size: '3xl',
 ): P | null {
   const [readyId, setReadyId] = useState<string | null>(null);
   const playerId = player?._id ?? null;
-  const src = playerAvatarSrc(player?.photoUrl, size);
+  // A merged couple shows two photos, each cropped to half the box
+  // (PlayerPhotos): wait for both, at the URLs it will request.
+  const halves = player?.partner?.name ? HALF_PHOTO_ASPECT : undefined;
+  const src = playerAvatarSrc(player?.photoUrl, size, halves);
+  const partnerSrc = halves ? playerAvatarSrc(player?.partner?.photoUrl, size, halves) : undefined;
 
   useEffect(() => {
     if (!playerId) return;
@@ -234,22 +239,33 @@ function useReadyPlayer<P extends { _id: string; photoUrl?: string }>(
       done = true;
       setReadyId(playerId);
     };
-    if (!src) {
+    const srcs = [src, partnerSrc].filter((s): s is string => !!s);
+    if (srcs.length === 0) {
       finish();
       return;
     }
-    const img = new Image();
-    img.onload = finish;
-    img.onerror = finish;
+    let pending = srcs.length;
+    const loaded = () => {
+      pending -= 1;
+      if (pending === 0) finish();
+    };
+    const imgs = srcs.map((url) => {
+      const img = new Image();
+      img.onload = loaded;
+      img.onerror = loaded;
+      img.src = url;
+      return img;
+    });
     const fallback = setTimeout(finish, PRELOAD_TIMEOUT_MS);
-    img.src = src;
     return () => {
       done = true;
       clearTimeout(fallback);
-      img.onload = null;
-      img.onerror = null;
+      for (const img of imgs) {
+        img.onload = null;
+        img.onerror = null;
+      }
     };
-  }, [playerId, src]);
+  }, [playerId, src, partnerSrc]);
 
   return player && readyId === player._id ? player : null;
 }
