@@ -229,6 +229,12 @@ describe("players.mergeCouple", () => {
     await expect(merge(male, female)).rejects.toThrow(/Ravi: Ranking is required/);
     await t.run((ctx) => ctx.db.patch(male, { ranking: 8 }));
     await t.run((ctx) => ctx.db.patch(female, { phoneNumber: "9123456780" }));
+    // A couple needs two contact numbers: say which two players share one and how to fix it.
+    await t.run((ctx) => ctx.db.patch(female, { phoneNumber: "9876543210" }));
+    await expect(merge(male, female)).rejects.toThrow(
+      "Can't merge: Ravi and Priya have the same phone number. A couple needs two different numbers: edit one of them in Manage Players, then merge.",
+    );
+    await t.run((ctx) => ctx.db.patch(female, { phoneNumber: "9123456780" }));
 
     // Already a couple.
     await merge(male, female);

@@ -625,6 +625,16 @@ export const mergeCouple = mutation({
       if (captainOf) throw new ConvexError(`${p.name} is ${captainOf.name}'s captain. Change the captain first.`);
     }
 
+    // A couple needs two contact numbers. Solo entries may share one (a parent
+    // registering two players), so name both and say how to fix it.
+    const firstPhone = normalizePhone(first.phoneNumber);
+    const secondPhone = normalizePhone(second.phoneNumber);
+    if (firstPhone.ok && secondPhone.ok && firstPhone.phone && firstPhone.phone === secondPhone.phone) {
+      throw new ConvexError(
+        `Can't merge: ${first.name} and ${second.name} have the same phone number. A couple needs two different numbers: edit one of them in Manage Players, then merge.`,
+      );
+    }
+
     // The couple as it will be must be valid, like one entered by hand.
     const format = validateEntryFormat(tournament, {
       gender: genders?.first,
