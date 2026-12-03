@@ -1788,6 +1788,10 @@ export const getLatestSaleEvent = query({
       sold,
       playerName: data.playerName ?? player?.name ?? "Player",
       playerPhotoUrl: player?.photoUrl,
+      // A merged couple (players:mergeCouple): the second player's photo too.
+      partnerPhoto: player?.partner?.name
+        ? { name: player.partner.name, photoUrl: player.partner.photoUrl }
+        : undefined,
       teamName: sold ? (data.teamName ?? team?.name ?? null) : null,
       teamLogoUrl: team?.logoUrl,
       teamColor: team?.colorPrimary,

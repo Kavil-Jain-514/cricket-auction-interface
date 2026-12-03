@@ -34,7 +34,7 @@ vi.mock("@/convex/_generated/api", () => ({
 }));
 
 import { BroadcastOverlay, stageFit } from "./BroadcastOverlay";
-import { OverlayStage, TeamsPanel, sponsorPage, type OverlayView } from "./OverlayStage";
+import { OverlayStage, OverlayUnsoldBanner, TeamsPanel, sponsorPage, type OverlayView } from "./OverlayStage";
 import { OverlayResult } from "./OverlayResult";
 
 const now = Date.now();
@@ -143,6 +143,36 @@ const stageView: OverlayView = {
 };
 
 const twoTeams = roster.teams;
+
+describe("OverlayStage — auction progress", () => {
+  test("the card shows how far the auction has got: player X of N", () => {
+    const html = renderToString(
+      <OverlayStage {...stageView} progress={{ label: "Main Round", current: 12, total: 80, unsold: false }} />,
+    );
+    expect(html).toContain("data-auction-progress");
+    expect(html).toMatch(/Player <!-- -->12<!-- --> \/ <!-- -->80/);
+  });
+
+  test("in an unsold round it names the round, counted against that round's players", () => {
+    const html = renderToString(
+      <OverlayStage {...stageView} progress={{ label: "Unsold Round 1", current: 3, total: 10, unsold: true }} />,
+    );
+    expect(html).toContain("Unsold Round 1");
+    expect(html).toMatch(/3<!-- --> \/ <!-- -->10/);
+  });
+
+  test("no counter without progress", () => {
+    expect(renderToString(<OverlayStage {...stageView} progress={null} />)).not.toContain("data-auction-progress");
+  });
+
+  test("the Unsold Players Auction banner, with how many are up for re-auction", () => {
+    const html = renderToString(<OverlayUnsoldBanner theme="dark" playersUp={7} />);
+    expect(html).toContain("data-unsold-round-banner");
+    expect(html).toContain("UNSOLD PLAYERS");
+    expect(html).toMatch(/7<!-- --> players up for re-auction/);
+    expect(renderToString(<OverlayUnsoldBanner theme="light" playersUp={1} />)).toMatch(/1<!-- --> player up for re-auction/);
+  });
+});
 
 describe("OverlayStage — layouts", () => {
   test("player, base, bid and leading team, with every detail", () => {

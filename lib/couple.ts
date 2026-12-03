@@ -30,24 +30,56 @@ export interface CoupleFields {
   partner?: Partner;
 }
 
+/**
+ * A merged couple's member names ("Ravi & Arjun" with partner "Arjun" gives
+ * Ravi / Arjun); null for a couple that registered together, or one renamed
+ * since the merge.
+ */
+export function coupleMemberNames(entry: { name: string; partner?: { name?: string } }): { first: string; second: string } | null {
+  const second = entry.partner?.name;
+  const suffix = ` & ${second}`;
+  if (!second || !entry.name.endsWith(suffix) || entry.name.length === suffix.length) return null;
+  return { first: entry.name.slice(0, -suffix.length), second };
+}
+
+/**
+ * Each member's gender label. A couple that registered together records no
+ * genders and is Male / Female. A merged couple (its partner has a name)
+ * records both when known (any pair), else neither: then '' (none made up).
+ */
+export function coupleMemberGenders(entry: {
+  gender?: 'male' | 'female';
+  partner?: { gender?: 'male' | 'female'; name?: string };
+}): { first: string; second: string } {
+  const merged = entry.partner?.name !== undefined;
+  return {
+    first: entry.gender ? GENDER_LABEL[entry.gender] : merged ? '' : GENDER_LABEL.male,
+    second: entry.partner?.gender ? GENDER_LABEL[entry.partner.gender] : merged ? '' : GENDER_LABEL.female,
+  };
+}
+
 /** "Couple" for a couple entry, else the solo entry's gender. */
 export function entryKind(entry: CoupleFields): string {
   if (entry.partner) return 'Couple';
   return entry.gender ? GENDER_LABEL[entry.gender] : '';
 }
 
-/** Extra export columns in couple tournaments; the female phone only where phones are shown. */
-export function coupleColumns(withPhone: boolean): string[] {
+/**
+ * Extra export columns in couple tournaments; the second member's phone only
+ * where phones are shown. Registrations are always Male + Female; players may
+ * be merged couples of any pair, so their exports say Partner.
+ */
+export function coupleColumns(withPhone: boolean, member: 'Female' | 'Partner' = 'Female'): string[] {
   return [
     'Entry',
     'Ranking',
-    ...(withPhone ? ['Female mobile'] : []),
-    'Female age',
-    'Female type',
-    'Female hand',
-    'Female jersey no.',
-    'Female jersey size',
-    'Female ranking',
+    ...(withPhone ? [`${member} mobile`] : []),
+    `${member} age`,
+    `${member} type`,
+    `${member} hand`,
+    `${member} jersey no.`,
+    `${member} jersey size`,
+    `${member} ranking`,
   ];
 }
 

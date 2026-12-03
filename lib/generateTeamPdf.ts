@@ -322,7 +322,7 @@ export async function generateTeamPdf(team: TeamData): Promise<void> {
 
     y += 8;
 
-    // A couple's female member, on its own line under the couple.
+    // A couple's second member, on its own line under the couple.
     const partner = team.couple ? player.partner : undefined;
     if (partner) {
       breakPageIfFull();
@@ -336,7 +336,7 @@ export async function generateTeamPdf(team: TeamData): Promise<void> {
       doc.setFontSize(7);
       doc.setFont("helvetica", "normal");
       doc.setTextColor(90, 90, 90);
-      doc.text("Female member", margin + COL.name + 2, y + 2);
+      doc.text(partner.name ?? `${partner.gender} member`, margin + COL.name + 2, y + 2);
       doc.text(partner.age != null ? `${partner.age}` : "-", margin + COL.age, y + 2);
       doc.text(partner.phoneNumber || "-", margin + COL.phone, y + 2);
       doc.text(`${partner.jerseyNumber || "-"}`, margin + COL.jerseyNumber, y + 2);

@@ -87,12 +87,12 @@ describe("buildResultsSheets — couple tournaments", () => {
 
   test("squads and unsold get the entry and female columns; contacts get the female phone", () => {
     const sheets = buildResultsSheets(coupleData);
-    const extraHeader = ["Entry", "Ranking", "Female age", "Female type", "Female hand", "Female jersey no.", "Female jersey size", "Female ranking"];
+    const extraHeader = ["Entry", "Ranking", "Partner age", "Partner type", "Partner hand", "Partner jersey no.", "Partner jersey size", "Partner ranking"];
     expect(sheets["Squads"][0]).toEqual(["Team", "Player", "Role", "Category", "Price (₹)", "Captain", ...extraHeader]);
     expect(sheets["Squads"]).toContainEqual(["Team A", "Virat & Anu", "Batter", "Marquee", 400_000, "", "Couple", 1, 22, "Allrounder", "Left-handed", "", "", 3]);
     expect(sheets["Unsold"]).toContainEqual(["Unsold Joe", "Bowler", "", 150_000, "Unsold", "Male", 9, "", "", "", "", "", ""]);
     expect(sheets["Contacts"]).toEqual([
-      ["Player", "Phone", "Team", "Status", "Female phone"],
+      ["Player", "Phone", "Team", "Status", "Partner phone"],
       ["Virat & Anu", "9876543210", "Team A", "Sold", "9123456780"],
     ]);
     // The female phone never appears outside the contacts sheet.

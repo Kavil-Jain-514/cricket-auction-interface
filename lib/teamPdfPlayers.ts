@@ -1,5 +1,5 @@
 // Squad rows for the team PDF (lib/generateTeamPdf.ts), captain included.
-import { GENDER_LABEL, type CoupleFields } from "@/lib/couple";
+import { GENDER_LABEL, coupleMemberGenders, type CoupleFields } from "@/lib/couple";
 
 export interface PdfPlayer {
   name: string;
@@ -14,11 +14,13 @@ export interface PdfPlayer {
   tshirtSize?: string;
   isCaptain?: boolean;
   // Couple tournaments only (buildTeamPdfPlayers' `couple` option):
-  /** "Male" / "Female"; a couple's row is its male member. */
+  /** "Male" / "Female"; a couple's row is its first member. */
   gender?: string;
   ranking?: number;
-  /** The couple's female member, printed on the line under the row. */
+  /** The couple's second member, printed on the line under the row. */
   partner?: {
+    /** A merged couple's partner (players:mergeCouple). */
+    name?: string;
     age?: number;
     phoneNumber?: string;
     jerseyNumber?: number;
@@ -57,20 +59,22 @@ export interface PdfSourceTeam {
 /** The couple-only fields of a row (none for standard tournaments). */
 function coupleRow(p: PdfSourcePlayer): Pick<PdfPlayer, "gender" | "ranking" | "partner"> {
   const partner = p.partner;
-  // A couple entry stores no gender: its row is the male member.
-  const gender = partner ? GENDER_LABEL.male : p.gender ? GENDER_LABEL[p.gender] : undefined;
+  // A registered couple stores no genders (male + female); a merged one both.
+  const genders = coupleMemberGenders(p);
+  const gender = partner ? genders.first : p.gender ? GENDER_LABEL[p.gender] : undefined;
   return {
     gender,
     ranking: p.ranking,
     ...(partner
       ? {
           partner: {
+            ...(partner.name ? { name: partner.name } : {}),
             age: partner.age,
             phoneNumber: partner.phoneNumber,
             jerseyNumber: partner.jerseyNumber,
             tshirtSize: partner.tshirtSize,
             battingBowlingHand: partner.battingBowlingHand,
-            gender: GENDER_LABEL.female,
+            gender: genders.second,
             ranking: partner.ranking,
           },
         }

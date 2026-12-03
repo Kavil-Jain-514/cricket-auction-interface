@@ -9,13 +9,16 @@ import { bidTimerSeconds } from '@/convex/bidRules';
 import { useBidCountdown } from '@/hooks/useBidCountdown';
 import { playerAvatarSrc } from '@/components/ui/player-avatar';
 import type { OverlayParams } from '@/lib/overlayParams';
-import { OverlayStage, STAGE_HEIGHT, STAGE_WIDTH } from './OverlayStage';
+import { OverlayStage, OverlayUnsoldBanner, STAGE_HEIGHT, STAGE_WIDTH } from './OverlayStage';
+import { auctionProgress, startsUnsoldRound } from '@/lib/auctionProgress';
 import { OverlayResult } from './OverlayResult';
 import { useConnectionView } from '@/lib/useConnectionView';
 import { useWakeLock } from '@/lib/wakeLock';
 
 /** SOLD / UNSOLD result card length before returning to the layout. */
 const STINGER_MS = 4000;
+/** "Unsold Players Auction" banner length, once the last main-round stinger is done. */
+const UNSOLD_BANNER_MS = 4000;
 /** Longest we hold a new player back waiting for their photo. */
 const PRELOAD_TIMEOUT_MS = 1500;
 
@@ -58,6 +61,8 @@ export function BroadcastOverlay({ roomId, theme, safe }: BroadcastOverlayProps)
   const connection = useConnectionView();
   const stale = connection.kind === 'reconnecting' && connection.secondsStale >= 3;
   const stinger = useSaleStinger(latestSaleEvent);
+  const room = liveData?.auctionRoom;
+  const unsoldBanner = useUnsoldRoundBanner(room?.auctionPhase, Boolean(stinger));
 
   const settings = rosterData?.tournament?.settings;
   const countdown = useBidCountdown({
@@ -118,6 +123,14 @@ export function BroadcastOverlay({ roomId, theme, safe }: BroadcastOverlayProps)
             countdown={countdown}
             soldPlayers={rosterData.soldPlayers}
             stats={rosterData.stats}
+            progress={room ? auctionProgress(room, rosterData.stats) : null}
+          />
+        )}
+        {unsoldBanner && liveData && (
+          <OverlayUnsoldBanner
+            theme={theme}
+            playersUp={liveData.auctionRoom.unsoldRoundTotal ?? 0}
+            couple={isCoupleFormat(settings?.format)}
           />
         )}
         {stinger && (
@@ -213,18 +226,58 @@ function useSaleStinger(event: SaleEvent | null | undefined): SaleEvent | null {
 }
 
 /**
+ * The unsold-round banner, on the live switch from the main round into the
+ * unsold round (not when the overlay is opened mid-round). It waits for the
+ * last SOLD/UNSOLD stinger to finish, then shows for UNSOLD_BANNER_MS.
+ */
+function useUnsoldRoundBanner(phase: string | undefined, held: boolean): boolean {
+  const prevRef = useRef<string | undefined>(undefined);
+  const [pending, setPending] = useState(false);
+  const [showing, setShowing] = useState(false);
+
+  useEffect(() => {
+    if (phase === undefined) return;
+    const prev = prevRef.current;
+    prevRef.current = phase;
+    if (startsUnsoldRound(prev, phase)) {
+      const queue = setTimeout(() => setPending(true), 0);
+      return () => clearTimeout(queue);
+    }
+  }, [phase]);
+
+  useEffect(() => {
+    if (!pending || held) return;
+    const show = setTimeout(() => {
+      setPending(false);
+      setShowing(true);
+    }, 0);
+    return () => clearTimeout(show);
+  }, [pending, held]);
+
+  useEffect(() => {
+    if (!showing) return;
+    const hide = setTimeout(() => setShowing(false), UNSOLD_BANNER_MS);
+    return () => clearTimeout(hide);
+  }, [showing]);
+
+  return showing;
+}
+
+/**
  * Hold a newly presented player back until their photo is in the browser
  * cache (or PRELOAD_TIMEOUT_MS passes), so the stream never shows a card with
  * a blank photo popping in. The next player is picked at random server-side,
  * so the current one is the earliest image we can know about.
  */
-function useReadyPlayer<P extends { _id: string; photoUrl?: string }>(
+function useReadyPlayer<P extends { _id: string; photoUrl?: string; partner?: { name?: string; photoUrl?: string } }>(
   player: P | null,
   size: '3xl',
 ): P | null {
   const [readyId, setReadyId] = useState<string | null>(null);
   const playerId = player?._id ?? null;
+  // A merged couple shows two photos (PlayerPhotos): wait for both.
   const src = playerAvatarSrc(player?.photoUrl, size);
+  const partnerSrc = player?.partner?.name ? playerAvatarSrc(player.partner.photoUrl, size) : undefined;
 
   useEffect(() => {
     if (!playerId) return;
@@ -234,22 +287,33 @@ function useReadyPlayer<P extends { _id: string; photoUrl?: string }>(
       done = true;
       setReadyId(playerId);
     };
-    if (!src) {
+    const srcs = [src, partnerSrc].filter((s): s is string => !!s);
+    if (srcs.length === 0) {
       finish();
       return;
     }
-    const img = new Image();
-    img.onload = finish;
-    img.onerror = finish;
+    let pending = srcs.length;
+    const loaded = () => {
+      pending -= 1;
+      if (pending === 0) finish();
+    };
+    const imgs = srcs.map((url) => {
+      const img = new Image();
+      img.onload = loaded;
+      img.onerror = loaded;
+      img.src = url;
+      return img;
+    });
     const fallback = setTimeout(finish, PRELOAD_TIMEOUT_MS);
-    img.src = src;
     return () => {
       done = true;
       clearTimeout(fallback);
-      img.onload = null;
-      img.onerror = null;
+      for (const img of imgs) {
+        img.onload = null;
+        img.onerror = null;
+      }
     };
-  }, [playerId, src]);
+  }, [playerId, src, partnerSrc]);
 
   return player && readyId === player._id ? player : null;
 }
