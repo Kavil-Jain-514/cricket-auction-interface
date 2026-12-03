@@ -966,6 +966,17 @@ describe("couple tournaments", () => {
     expect(players[0].gender).toBeUndefined();
   });
 
+  test("the public form can't set the partner's name, photo or gender (only a merge does)", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { format: "couple" });
+    const res = await t.mutation(api.registrations.submit, {
+      tournamentId,
+      ...couple({ partner: partner({ name: "Priya", photoUrl: "https://evil.example/track.png", gender: "male" }) }),
+    });
+    const stored = await t.run((ctx) => ctx.db.get(res.registrationId as Id<"registrations">));
+    expect(stored?.partner).toEqual(partner());
+  });
+
   test("couple fields are refused in a standard tournament", async () => {
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);

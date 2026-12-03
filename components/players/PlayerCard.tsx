@@ -3,13 +3,13 @@
 import { Doc } from '@/convex/_generated/dataModel';
 import { formatCurrency, getRoles, getRoleBadgeBg, getStatusBadgeBg, getErrorMessage } from '@/lib/utils';
 import { motion } from 'framer-motion';
-import { Edit, Trash2 } from 'lucide-react';
+import { Edit, Trash2, Unlink } from 'lucide-react';
 import { PlayerEditForm } from './PlayerEditForm';
 import { useState } from 'react';
 import { useMutation } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { toast } from 'sonner';
-import { PlayerAvatar } from '@/components/ui/player-avatar';
+import { PlayerPhotos } from '@/components/players/PlayerPhotos';
 import { useTournamentRole } from '@/hooks/useTournamentRole';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { CategoryChip } from './CategoryChip';
@@ -29,7 +29,9 @@ interface PlayerCardProps {
 export function PlayerCard({ player, onClick, isCaptain, categories }: PlayerCardProps) {
   const [showEdit, setShowEdit] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [splitting, setSplitting] = useState(false);
   const deletePlayer = useMutation(api.players.deletePlayer);
+  const splitCouple = useMutation(api.players.splitCouple);
   const { canManage } = useTournamentRole(player.tournamentId);
   const confirm = useConfirm();
 
@@ -40,6 +42,31 @@ export function PlayerCard({ player, onClick, isCaptain, categories }: PlayerCar
   // (only sold/in_auction are blocked), so leaving no way to remove these
   // from the UI was a capability gap, not an intentional restriction.
   const canDelete = canModify || player.auctionStatus === "final_unsold";
+  // A couple made by merging two solo players can be split until it's auctioned.
+  // mergedFrom is only on the staff view of the player.
+  const canSplit = canManage && player.auctionStatus === "pending" && !!player.partner && !!player.mergedFrom;
+
+  const handleSplit = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const first = player.mergedFrom?.name ?? 'The first player';
+    const second = player.partner?.name ?? 'the second player';
+    if (!(await confirm({
+      title: `Split ${player.name}?`,
+      description: `${first} and ${second} go back to being two solo players.`,
+      confirmText: 'Split Couple',
+    }))) {
+      return;
+    }
+    setSplitting(true);
+    try {
+      await splitCouple({ playerId: player._id });
+      toast.success(`${first} and ${second} are solo players again`);
+    } catch (error) {
+      toast.error(getErrorMessage(error, 'Failed to split couple'));
+    } finally {
+      setSplitting(false);
+    }
+  };
 
   const handleDelete = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -78,11 +105,7 @@ export function PlayerCard({ player, onClick, isCaptain, categories }: PlayerCar
         {/* Player Avatar */}
         <div className="flex items-start gap-2.5 sm:gap-3 mb-3">
           <div className="relative shrink-0">
-            <PlayerAvatar
-              name={player.name}
-              photoUrl={player.photoUrl}
-              size="lg"
-            />
+            <PlayerPhotos player={player} size="lg" />
             {isCaptain && (
               <span
                 title="Team Captain"
@@ -137,11 +160,23 @@ export function PlayerCard({ player, onClick, isCaptain, categories }: PlayerCar
         </div>
 
         {/* Footer actions */}
-        {(canModify || canDelete) && (
+        {(canModify || canDelete || canSplit) && (
           <div
             onClick={(e) => e.stopPropagation()}
             className="mt-3 pt-3 border-t border-slate-700 flex items-center justify-end gap-0.5 -mr-1 -mb-1"
           >
+            {canSplit && (
+              <button
+                onClick={handleSplit}
+                disabled={splitting}
+                className="mr-auto flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-slate-400 transition-colors hover:bg-pink-500/15 hover:text-pink-300 active:scale-95 disabled:cursor-not-allowed disabled:text-slate-600 touch-target"
+                aria-label="Split couple"
+                title="Split into two solo players"
+              >
+                <Unlink className="h-4 w-4" />
+                Split
+              </button>
+            )}
             {canModify && (
               <button
                 onClick={handleEdit}

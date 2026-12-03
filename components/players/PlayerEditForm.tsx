@@ -14,6 +14,7 @@ import {
   type TshirtSize,
 } from './PlayerFormFields';
 import { entryToMember, memberToEntry } from '@/components/registration/CoupleMemberFields';
+import { coupleMemberNames } from '@/lib/couple';
 
 interface PlayerEditFormProps {
   /** From players:listByTournament, whose basePrice is the resolved price. */
@@ -78,7 +79,8 @@ export function PlayerEditForm({ player, onClose, onSuccess }: PlayerEditFormPro
         ...(couple
           ? {
               ranking: formData.ranking?.trim() ? Number(formData.ranking) : undefined,
-              gender: formData.partner ? null : formData.gender || null,
+              // A merged couple keeps both members' genders (the partner's is kept by the server).
+              gender: formData.partner ? (player.partner?.gender ? undefined : null) : formData.gender || null,
               partner: formData.partner ? memberToEntry(formData.partner) : null,
             }
           : {}),
@@ -111,6 +113,11 @@ export function PlayerEditForm({ player, onClose, onSuccess }: PlayerEditFormPro
         onChange={patchForm}
         categories={tournament?.settings.categories}
         couple={couple}
+        // A merged couple: its members' names, never a guessed Male / Female.
+        memberLabels={
+          coupleMemberNames(player) ??
+          (player.partner?.name ? { first: 'Player 1', second: player.partner.name } : undefined)
+        }
         basePricePlaceholder={inheritedPlaceholder(formData.categoryId, tournament?.settings)}
         basePriceHint={
           formData.basePrice

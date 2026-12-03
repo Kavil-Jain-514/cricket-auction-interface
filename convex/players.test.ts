@@ -207,6 +207,21 @@ describe("couple tournaments — players.create / update", () => {
     ).rejects.toThrow(/different phone/);
   });
 
+  test("a couple records both members' genders or neither (a merged couple may be any pair)", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const { tournamentId } = await coupleSetup(t);
+    const pair = await asAdmin.mutation(api.players.create, {
+      tournamentId, ...row("Ravi & Arjun", { ranking: 7, gender: "male", partner: { ...partner, gender: "male" } }),
+    });
+    expect(await t.run((ctx) => ctx.db.get(pair))).toMatchObject({ gender: "male", partner: { gender: "male" } });
+
+    await expect(
+      asAdmin.mutation(api.players.create, { tournamentId, ...row("Half", { ranking: 7, partner: { ...partner, phoneNumber: "9000000011", gender: "female" } }) }),
+    ).rejects.toThrow(/both members' genders/);
+    await expect(asAdmin.mutation(api.players.update, { id: pair, gender: null })).rejects.toThrow(/both members' genders/);
+  });
+
   test("update checks the merged entry, and partner: null turns a couple into a solo entry", async () => {
     const t = convexTest(schema, modules);
     const asAdmin = t.withIdentity(ADMIN_IDENTITY);

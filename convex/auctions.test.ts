@@ -544,6 +544,29 @@ describe("finalizePlayerSale — purse settlement", () => {
     expect(ev).toMatchObject({ sold: false, amount: 100_000 });
   });
 
+  test("getLatestSaleEvent carries a merged couple's second photo for the result popup", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const { tournamentId, roomId } = await setup(t, { basePrice: 100_000 });
+    const playerId = await putPlayerInAuction(t, { tournamentId, roomId });
+    await t.run((ctx) =>
+      ctx.db.patch(playerId, {
+        name: "Ravi & Arjun",
+        photoUrl: "https://res.cloudinary.com/demo/ravi.jpg",
+        partner: { name: "Arjun", photoUrl: "https://res.cloudinary.com/demo/arjun.jpg", phoneNumber: "9123456780", role: [], battingBowlingHand: "Right-handed" },
+      }),
+    );
+    await asAdmin.mutation(api.auctions.finalizePlayerSale, { auctionRoomId: roomId });
+
+    const ev = await t.query(api.auctions.getLatestSaleEvent, { auctionRoomId: roomId });
+    expect(ev).toMatchObject({
+      playerPhotoUrl: "https://res.cloudinary.com/demo/ravi.jpg",
+      partnerPhoto: { name: "Arjun", photoUrl: "https://res.cloudinary.com/demo/arjun.jpg" },
+    });
+    // Never the partner's phone.
+    expect(JSON.stringify(ev)).not.toContain("9123456780");
+  });
+
   test("UNSOLD: no bids leaves purses untouched and marks the player unsold", async () => {
     const t = convexTest(schema, modules);
     const asAdmin = t.withIdentity(ADMIN_IDENTITY);

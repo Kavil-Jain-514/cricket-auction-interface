@@ -16,7 +16,6 @@ import { Logo } from '@/components/ds/logo';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { formatCurrency, getErrorMessage, getRoleDisplay } from '@/lib/utils';
-import { PlayerAvatar } from '@/components/ui/player-avatar';
 import { ImgWithFallback } from '@/components/ui/img-with-fallback';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useTournamentRole } from '@/hooks/useTournamentRole';
@@ -42,6 +41,7 @@ import { ConsoleMoreMenu } from '@/components/auction/ConsoleMoreMenu';
 import { AuctionUnavailable } from '@/components/auction/AuctionUnavailable';
 import { bidTimerSeconds, categoryFor, incrementFor } from '@/convex/bidRules';
 import { CoupleDetails } from '@/components/players/CoupleDetails';
+import { PlayerPhotos } from '@/components/players/PlayerPhotos';
 import { isCoupleFormat } from '@/lib/couple';
 
 // Lazy-load heavy components that are only used conditionally
@@ -283,6 +283,8 @@ export default function AuctionPage({ params }: AuctionPageProps) {
   const [result, setResult] = useState<{
     playerName: string;
     playerPhotoUrl?: string;
+    /** A merged couple's second player. */
+    partnerPhoto?: { name: string; photoUrl?: string };
     teamName: string | null;
     teamLogoUrl?: string;
     amount: number;
@@ -298,6 +300,8 @@ export default function AuctionPage({ params }: AuctionPageProps) {
     const bidderTeam = auctionData?.currentBidTeam;
     const playerName = auctionData?.currentPlayer?.name ?? '';
     const playerPhotoUrl = auctionData?.currentPlayer?.photoUrl;
+    const partner = auctionData?.currentPlayer?.partner;
+    const partnerPhoto = partner?.name ? { name: partner.name, photoUrl: partner.photoUrl } : undefined;
     try {
       // requestId: a retried finalize (dropped socket) settles only once.
       const res = (await finalizePlayer({ auctionRoomId, requestId: newRequestId(), ...expectedState() })) as {
@@ -326,6 +330,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
       setResult({
         playerName: finalPlayerName,
         playerPhotoUrl,
+        partnerPhoto,
         teamName: finalTeamName,
         teamLogoUrl: winningTeam?.logoUrl,
         amount: finalAmount,
@@ -540,6 +545,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
       setResult({
         playerName: ev.playerName,
         playerPhotoUrl: ev.playerPhotoUrl,
+        partnerPhoto: ev.partnerPhoto,
         teamName: ev.teamName,
         teamLogoUrl: ev.teamLogoUrl,
         amount: ev.amount,
@@ -1322,9 +1328,8 @@ export default function AuctionPage({ params }: AuctionPageProps) {
                             #{currentPlayer.playerNumber}
                           </span>
                         )}
-                        <PlayerAvatar
-                          name={currentPlayer.name}
-                          photoUrl={currentPlayer.photoUrl}
+                        <PlayerPhotos
+                          player={currentPlayer}
                           size="3xl"
                           priority
                           className="rounded-2xl lg:rounded-3xl w-full! h-auto! aspect-square shadow-2xl ring-2 ring-slate-600/50"
@@ -1404,9 +1409,8 @@ export default function AuctionPage({ params }: AuctionPageProps) {
                     /* Admin Mode: Original compact layout */
                     <>
                   <div className="flex flex-col sm:flex-row gap-4 sm:gap-6 mb-4 sm:mb-6">
-                    <PlayerAvatar
-                      name={currentPlayer.name}
-                      photoUrl={currentPlayer.photoUrl}
+                    <PlayerPhotos
+                      player={currentPlayer}
                       size="2xl"
                       priority
                       className="rounded-xl sm:rounded-2xl mx-auto sm:mx-0"
@@ -1530,6 +1534,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
           show={showResult}
           playerName={result.playerName}
           playerPhotoUrl={result.playerPhotoUrl}
+          partnerPhoto={result.partnerPhoto}
           teamName={result.teamName}
           teamLogoUrl={result.teamLogoUrl}
           tournamentLogoUrl={auctionData.tournament?.logoUrl}

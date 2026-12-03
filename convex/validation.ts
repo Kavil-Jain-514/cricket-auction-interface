@@ -430,7 +430,7 @@ export function validateSquadRules(
   return null;
 }
 
-/** The female member of a couple entry (schema: partnerValidator). */
+/** The second member of a couple entry (schema: partnerValidator). */
 export type Partner = {
   phoneNumber?: string; // required by validateEntryFormat
   age?: number;
@@ -439,7 +439,15 @@ export type Partner = {
   tshirtSize?: "XS" | "S" | "M" | "L" | "XL" | "XXL" | "3XL" | "4XL";
   jerseyNumber?: number;
   ranking?: number;
+  name?: string; // set by players:mergeCouple
+  photoUrl?: string; // set by players:mergeCouple
+  gender?: "male" | "female"; // set by players:mergeCouple, with the row's own gender
 };
+
+/** How errors name the partner: by name if merged, else "Female" (a registered couple). */
+export function partnerLabel(partner: Partner): string {
+  return partner.name ?? (partner.gender ? "Partner" : "Female");
+}
 
 /** The types a couple member picks one of (Allrounder, Bat, Bowl on the form). */
 export const COUPLE_TYPES = ["All-Rounder", "Batter", "Bowler"];
@@ -462,7 +470,9 @@ function coupleTypeError(role: readonly string[] | undefined): string | null {
  * every path: submit, approval, players:create and players:update (which
  * passes the merged entry). Standard tournaments take none of them. In a
  * couple tournament every entry has a ranking; a couple entry has a partner
- * (the female member) and one type per member, and a solo entry a gender.
+ * and one type per member, and a solo entry a gender. A couple records both
+ * members' genders (merged from two solo players: any pair) or neither
+ * (registered together: male, with a female partner).
  * Returns the partner to store, with its phone normalised.
  */
 export function validateEntryFormat(
@@ -489,7 +499,9 @@ export function validateEntryFormat(
     return error ? fail(error) : { ok: true, partner: undefined };
   }
 
-  if (gender !== undefined) return fail("A couple entry has no gender: remove the partner to make it a solo entry");
+  if ((gender === undefined) !== (partner.gender === undefined)) {
+    return fail("A couple records both members' genders or neither: remove the partner to make it a solo entry");
+  }
   const maleError = rankingError(ranking, "Ranking") ?? coupleTypeError(entry.role);
   if (maleError) return fail(maleError);
 
@@ -502,9 +514,9 @@ export function validateEntryFormat(
   const female =
     errors[0]?.message ??
     (phoneNumber === undefined ? "Phone number is required" : null) ??
-    (male.ok && phoneNumber === male.phone ? "Use a different phone number from the male member" : null) ??
+    (male.ok && phoneNumber === male.phone ? "Use a different phone number from the other member" : null) ??
     coupleTypeError(partner.role) ??
     rankingError(partner.ranking, "Ranking");
-  if (female) return fail(`Female: ${female}`);
+  if (female) return fail(`${partnerLabel(partner)}: ${female}`);
   return { ok: true, partner: { ...partner, phoneNumber } };
 }

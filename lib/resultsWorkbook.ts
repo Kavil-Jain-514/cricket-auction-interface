@@ -76,9 +76,10 @@ export function buildResultsSheets(data: ResultsExportData): Sheets {
   const teamName = new Map(data.teams.map((t) => [t._id, t.name]));
   const categoryName = (id?: string) => categoryFor(id, data.categories)?.name ?? '';
   const byPrice = (a: { soldPrice?: number }, b: { soldPrice?: number }) => (b.soldPrice ?? 0) - (a.soldPrice ?? 0);
-  // Couple tournaments append the entry, ranking and female-member columns.
+  // Couple tournaments append the entry, ranking and partner columns (a
+  // merged couple may be any pair, so not "Female").
   const couple = data.tournament.format === 'couple';
-  const extraHeader = couple ? coupleColumns(false) : [];
+  const extraHeader = couple ? coupleColumns(false, 'Partner') : [];
   const extra = (p: CoupleFields) => (couple ? coupleCells(p, false) : []);
   const squadOf = (teamId: string) =>
     data.players
@@ -159,7 +160,7 @@ export function buildResultsSheets(data: ResultsExportData): Sheets {
   const sheets: Sheets = { Squads: squads, 'Team summary': summary, Unsold: unsold, 'Sale log': log };
   if (data.contacts) {
     sheets.Contacts = [
-      ['Player', 'Phone', 'Team', 'Status', ...(couple ? ['Female phone'] : [])],
+      ['Player', 'Phone', 'Team', 'Status', ...(couple ? ['Partner phone'] : [])],
       ...data.contacts.map((c) => [
         c.name,
         c.phoneNumber,

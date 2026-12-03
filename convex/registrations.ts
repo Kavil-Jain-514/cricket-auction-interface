@@ -303,7 +303,11 @@ export const submit = mutation({
     } = args;
     const fields = dropHiddenValues(hidden, sentFields);
     const categoryId = hidden.includes("category") ? undefined : sentCategoryId;
-    const rawPartner = sentPartner && dropHiddenValues(hidden, sentPartner);
+    // A partner's own name, photo and gender are set only by merging two
+    // players (players:mergeCouple): the form's couples are a male and a
+    // female, named in the entry's own name.
+    const rawPartner =
+      sentPartner && dropHiddenValues(hidden, { ...sentPartner, name: undefined, photoUrl: undefined, gender: undefined });
     if (deviceId !== undefined && !DEVICE_ID.test(deviceId)) throw new ConvexError(RELOAD);
     const onePerDevice = tournament.settings.oneRegistrationPerDevice === true;
     if (onePerDevice && deviceId === undefined) throw new ConvexError(RELOAD);
@@ -863,6 +867,8 @@ export const unapprove = mutation({
       if (player.auctionStatus !== "pending") {
         throw new ConvexError(`${player.name} has already been in the auction and can't be unapproved`);
       }
+      // Deleting the couple would take the other member with it.
+      if (player.mergedFrom) throw new ConvexError(`${player.name} is a merged couple. Split the couple first.`);
       const captainOf = await ctx.db
         .query("teams")
         .withIndex("by_tournament", (q) => q.eq("tournamentId", registration.tournamentId))

@@ -17,6 +17,21 @@ interface PlayerAvatarProps {
    * of lingering on the initials fallback. (P1-4)
    */
   priority?: boolean;
+  /**
+   * "whole": show the (square, face-cropped) photo whole over a blurred copy,
+   * never trimmed to the box. For boxes that aren't square (a merged couple's
+   * half, PlayerPhotos): trimming a square to a narrow box can cut the face
+   * off. Default: fill the box (photos we can't crop are shown whole from
+   * `xl` up).
+   */
+  fit?: 'fill' | 'whole';
+}
+
+export type PlayerAvatarSize = 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl';
+
+/** The box PlayerAvatar draws at `size`, for layouts that fill the same box (PlayerPhotos). */
+export function playerAvatarBoxClass(size: PlayerAvatarSize, showBorder = true): string {
+  return cn(sizeClasses[size], showBorder && borderSizeClasses[size], showBorder && 'border-slate-600');
 }
 
 const sizeClasses = {
@@ -91,11 +106,12 @@ export function PlayerAvatar({
   className,
   showBorder = true,
   priority = false,
+  fit = 'fill',
 }: PlayerAvatarProps) {
   const initials = getPlayerInitials(name);
   const { src, onError } = usePhotoSrc(photoUrl, size);
-  // Photos Cloudinary can't crop are shown whole in the bigger boxes.
-  const showWhole = WHOLE_FROM.has(size) && !canFaceCrop(photoUrl);
+  // Shown whole when asked, and photos Cloudinary can't crop in the bigger boxes.
+  const showWhole = fit === 'whole' || (WHOLE_FROM.has(size) && !canFaceCrop(photoUrl));
   const imgProps = {
     referrerPolicy: 'no-referrer' as const,
     fetchPriority: priority ? ('high' as const) : undefined,
