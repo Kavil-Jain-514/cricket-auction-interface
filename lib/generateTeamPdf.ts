@@ -2,7 +2,8 @@ import { jsPDF } from "jspdf";
 import { formatCurrencyFull } from "@/lib/utils";
 import type { PdfPlayer } from "@/lib/teamPdfPlayers";
 import { loadPdfImage, pdfImageFormat } from "@/lib/pdfImages";
-import { drawContainedImage, drawSponsorGrid, loadPdfBranding, sponsorGridHeight } from "@/lib/pdfBranding";
+import { pdfSafeText } from "@/lib/pdfText";
+import { drawContainedImage, drawSponsorGrid, fitTitleLines, loadPdfBranding, sponsorGridHeight } from "@/lib/pdfBranding";
 
 interface TeamData {
   name: string;
@@ -125,7 +126,27 @@ function drawBid11ProMark(doc: jsPDF, right: number, baseline: number): void {
   doc.setFont("helvetica", "normal");
 }
 
-export async function generateTeamPdf(team: TeamData): Promise<void> {
+/** Team text with emoji etc. the PDF font cannot draw removed (lib/pdfText.ts). */
+function pdfSafeTeam(team: TeamData): TeamData {
+  const optional = (text?: string) => (text === undefined ? undefined : pdfSafeText(text));
+  return {
+    ...team,
+    name: pdfSafeText(team.name),
+    ownerName: pdfSafeText(team.ownerName),
+    sponsorName: optional(team.sponsorName),
+    tournamentName: optional(team.tournamentName),
+    groupLabel: optional(team.groupLabel),
+    players: team.players.map((p) => ({
+      ...p,
+      name: pdfSafeText(p.name),
+      jerseyName: optional(p.jerseyName),
+      partner: p.partner && { ...p.partner, name: optional(p.partner.name) },
+    })),
+  };
+}
+
+export async function generateTeamPdf(rawTeam: TeamData): Promise<void> {
+  const team = pdfSafeTeam(rawTeam);
   const doc = new jsPDF();
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 20;
@@ -165,9 +186,21 @@ export async function generateTeamPdf(team: TeamData): Promise<void> {
   doc.text(ownerText, textStartX, 29);
 
   // Tournament Name (if available)
+  // (two lines when it is too long to clear the organisation logo)
   if (team.tournamentName) {
-    doc.setFontSize(10);
-    doc.text(team.tournamentName, textStartX, 37);
+    const orgLogoSize = team.groupLabel ? 24 : 32;
+    const rightEdge = branding.organizationLogo ? pageWidth - margin - orgLogoSize - 4 : pageWidth - margin;
+    const title = fitTitleLines(team.tournamentName, rightEdge - textStartX, (t, size) => {
+      doc.setFontSize(size);
+      return doc.getTextWidth(t);
+    }, { maxSize: 10, minSize: 8 });
+    doc.setFontSize(title.fontSize);
+    if (title.lines.length === 1) {
+      doc.text(title.lines[0], textStartX, 37);
+    } else {
+      const lineH = title.fontSize * 0.3528 * 1.2;
+      title.lines.forEach((line, i) => doc.text(line, textStartX, 35.5 + i * lineH));
+    }
   }
 
   // Group badge (top-right of header, only present once the draw is locked)

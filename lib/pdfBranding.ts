@@ -1,5 +1,6 @@
 import type { jsPDF } from "jspdf";
 import { loadPdfImage, mapWithConcurrency, pdfImageFormat } from "@/lib/pdfImages";
+import { pdfSafeText } from "@/lib/pdfText";
 
 /**
  * Organisation logo and sponsors (set on the registration form) for the
@@ -18,7 +19,7 @@ export async function loadPdfBranding(source: {
   const logo = (url?: string) => (url ? loadPdfImage(url, { format: "png", width: 400 }) : Promise.resolve(null));
   const [organizationLogo, sponsors] = await Promise.all([
     logo(source.organizationLogoUrl),
-    mapWithConcurrency(source.sponsors ?? [], 4, async (s) => ({ name: s.name, logo: await logo(s.logoUrl) })),
+    mapWithConcurrency(source.sponsors ?? [], 4, async (s) => ({ name: pdfSafeText(s.name), logo: await logo(s.logoUrl) })),
   ]);
   return { organizationLogo, sponsors };
 }
@@ -120,4 +121,50 @@ export function drawSponsorGrid(
   });
 
   return sponsorGridHeight(sponsors.length, width, layout);
+}
+
+/**
+ * Fits a header title (the tournament name) in `maxWidth`: one line at
+ * `maxSize` when it fits, otherwise two balanced lines, shrinking the font
+ * down to `minSize` only if two lines still don't fit. At `minSize` an
+ * overlong line is cut with "...". `measure` is the text width at a font size
+ * (with jsPDF: set the size, then `getTextWidth`).
+ */
+export function fitTitleLines(
+  text: string,
+  maxWidth: number,
+  measure: (text: string, fontSize: number) => number,
+  { maxSize, minSize }: { maxSize: number; minSize: number },
+): { lines: string[]; fontSize: number } {
+  const title = text.trim().replace(/\s+/g, " ");
+  if (measure(title, maxSize) <= maxWidth) return { lines: [title], fontSize: maxSize };
+
+  // The word break that makes the wider of the two lines narrowest.
+  const words = title.split(" ");
+  const bestSplit = (size: number): string[] => {
+    let best: string[] = [title];
+    let bestWidth = Infinity;
+    for (let i = 1; i < words.length; i++) {
+      const pair = [words.slice(0, i).join(" "), words.slice(i).join(" ")];
+      const width = Math.max(measure(pair[0], size), measure(pair[1], size));
+      if (width < bestWidth) {
+        best = pair;
+        bestWidth = width;
+      }
+    }
+    return best;
+  };
+
+  for (let size = maxSize; size >= minSize; size--) {
+    const lines = bestSplit(size);
+    if (lines.every((l) => measure(l, size) <= maxWidth)) return { lines, fontSize: size };
+  }
+
+  const cut = (line: string) => {
+    if (measure(line, minSize) <= maxWidth) return line;
+    let s = line;
+    while (s.length > 0 && measure(`${s.trimEnd()}...`, minSize) > maxWidth) s = s.slice(0, -1);
+    return `${s.trimEnd()}...`;
+  };
+  return { lines: bestSplit(minSize).map(cut), fontSize: minSize };
 }

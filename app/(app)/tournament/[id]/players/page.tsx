@@ -21,7 +21,8 @@ import { getErrorMessage, getRoles, getRoleDisplay } from '@/lib/utils';
 import jsPDF from 'jspdf';
 import { loadPdfImage, mapWithConcurrency, pdfImageFormat } from '@/lib/pdfImages';
 import { pdfPlayerCards, type PdfPlayerCard } from '@/lib/playerPdfCards';
-import { drawContainedImage, drawSponsorGrid, loadPdfBranding, sponsorGridHeight } from '@/lib/pdfBranding';
+import { pdfSafeText } from '@/lib/pdfText';
+import { drawContainedImage, drawSponsorGrid, fitTitleLines, loadPdfBranding, sponsorGridHeight } from '@/lib/pdfBranding';
 
 const PDF_IMAGE_CONCURRENCY = 6;
 const PDF_SPONSOR_LAYOUT = { tileW: 34, tileH: 20, gap: 4 };
@@ -154,7 +155,8 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       const cols = 3;
       // Every person's own card: a merged couple is two cards side by side
       // (null = an empty cell that keeps a pair in one row).
-      const cells = pdfPlayerCards(playersToExport, cols);
+      // Names cleaned of emoji etc. the PDF font cannot draw (lib/pdfText.ts).
+      const cells = pdfPlayerCards(playersToExport, cols).map(c => c && { ...c, name: pdfSafeText(c.name) });
       const cards = cells.filter((c): c is PdfPlayerCard => c !== null);
       const showRanking = isCoupleFormat(tournament?.settings.format);
       const rows = 9;
@@ -204,10 +206,26 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
 
         // Center Tournament Logo and Name
         const logoSize = 18;
+        const orgSize = 20;
         if (tournament?.name) {
-          pdf.setFontSize(20);
+          // Keep the title clear of the Bid11Pro brand (left) and the
+          // organisation logo / page number (right), centred on the page.
+          pdf.setFontSize(14);
           pdf.setFont('helvetica', 'bold');
-          const titleWidth = pdf.getTextWidth(tournament.name.toUpperCase());
+          const brandRight = margin + 20 + pdf.getTextWidth('Bid11Pro');
+          pdf.setFontSize(7);
+          pdf.setFont('helvetica', 'normal');
+          const rightReserved = margin + (branding.organizationLogo ? orgSize : pdf.getTextWidth(`Page ${totalPages} / ${totalPages}`) + 2);
+          const side = Math.max(brandRight, rightReserved) + 3;
+          const maxTitleWidth = pageWidth - 2 * side - (tournamentLogoBase64 ? logoSize + 4 : 0);
+
+          pdf.setFont('helvetica', 'bold');
+          const title = fitTitleLines(pdfSafeText(tournament.name).toUpperCase(), maxTitleWidth, (t, size) => {
+            pdf.setFontSize(size);
+            return pdf.getTextWidth(t);
+          }, { maxSize: 20, minSize: 10 });
+          pdf.setFontSize(title.fontSize);
+          const titleWidth = Math.max(...title.lines.map(l => pdf.getTextWidth(l)));
           let contentWidth = titleWidth;
           if (tournamentLogoBase64) {
             contentWidth += logoSize + 4;
@@ -226,7 +244,18 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
           }
 
           pdf.setTextColor(15, 23, 42); // slate-900
-          pdf.text(tournament.name.toUpperCase(), startX + titleWidth / 2, 19, { align: 'center' });
+          if (title.lines.length === 1) {
+            pdf.text(title.lines[0], startX + titleWidth / 2, 19, { align: 'center' });
+          } else {
+            // Two lines, centred on the logo's middle (y = 15).
+            const ptToMm = 0.3528;
+            const lineH = title.fontSize * ptToMm * 1.2;
+            const capH = title.fontSize * ptToMm * 0.72;
+            const firstBaseline = 15 - lineH / 2 + capH / 2;
+            title.lines.forEach((line, i) => {
+              pdf.text(line, startX + titleWidth / 2, firstBaseline + i * lineH, { align: 'center' });
+            });
+          }
         } else if (tournamentLogoBase64) {
           try {
             const logoFormat = pdfImageFormat(tournamentLogoBase64) ?? 'JPEG';
@@ -237,7 +266,6 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
         }
 
         // Organisation logo (right side of header, on a white tile)
-        const orgSize = 20;
         if (branding.organizationLogo) {
           const tileX = pageWidth - margin - orgSize;
           pdf.setFillColor(255, 255, 255);
