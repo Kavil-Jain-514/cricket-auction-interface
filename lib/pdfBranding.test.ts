@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitContain, sponsorColumns, sponsorGridHeight } from "./pdfBranding";
+import { fitContain, fitTitleLines, sponsorColumns, sponsorGridHeight } from "./pdfBranding";
 
 const layout = { tileW: 30, tileH: 18, gap: 4 };
 
@@ -27,5 +27,38 @@ describe("sponsor grid", () => {
     expect(sponsorGridHeight(0, 170, layout)).toBe(0);
     const oneRow = sponsorGridHeight(5, 170, layout);
     expect(sponsorGridHeight(6, 170, layout)).toBeCloseTo(oneRow + 18 + 4.5 + 4);
+  });
+});
+
+describe("fitTitleLines", () => {
+  // 1 unit of width per character per point of font size, a stand-in for jsPDF.
+  const measure = (text: string, size: number) => text.length * size;
+  const opts = { maxSize: 20, minSize: 10 };
+
+  it("keeps a short title on one line at full size", () => {
+    expect(fitTitleLines("SHORT CUP", 200, measure, opts)).toEqual({ lines: ["SHORT CUP"], fontSize: 20 });
+  });
+
+  it("splits a long title into two balanced lines before shrinking", () => {
+    const title = "FRIENDS UNIVERSE PRESENTS MEHTA WEALTH DDCL 4.0"; // 47 chars
+    const fit = fitTitleLines(title, 25 * 20, measure, opts);
+    expect(fit.fontSize).toBe(20);
+    expect(fit.lines).toEqual(["FRIENDS UNIVERSE PRESENTS", "MEHTA WEALTH DDCL 4.0"]);
+  });
+
+  it("shrinks the font when two lines at full size still do not fit", () => {
+    const title = "FRIENDS UNIVERSE PRESENTS MEHTA WEALTH DDCL 4.0";
+    const fit = fitTitleLines(title, 25 * 15, measure, opts);
+    expect(fit.lines).toHaveLength(2);
+    expect(fit.fontSize).toBe(15);
+    fit.lines.forEach((l) => expect(measure(l, fit.fontSize)).toBeLessThanOrEqual(25 * 15));
+  });
+
+  it("never uses more than two lines, cutting with an ellipsis at the smallest size", () => {
+    const fit = fitTitleLines("AAAAAAAAAA BBBBBBBBBB CCCCCCCCCC", 50, measure, opts);
+    expect(fit.fontSize).toBe(10);
+    expect(fit.lines).toHaveLength(2);
+    fit.lines.forEach((l) => expect(measure(l, 10)).toBeLessThanOrEqual(50));
+    expect(fit.lines[1].endsWith("...")).toBe(true);
   });
 });
