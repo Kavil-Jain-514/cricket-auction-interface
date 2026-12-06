@@ -12,6 +12,9 @@
  * - Player photos pass `aspect` (the PDF box's width / height): Cloudinary
  *   crops around the face, and other photos are trimmed in a canvas, mostly
  *   from the bottom, so they fill the box without being stretched.
+ * - Logos pass `trim`: their empty (white or transparent) margins are cut off
+ *   in a canvas, so a logo uploaded with lots of white space around it is
+ *   drawn as large as its box allows (logoContentBounds).
  */
 import { faceCrop } from "@/lib/playerPhoto";
 
@@ -29,6 +32,8 @@ export interface PdfImageOptions {
    * to that shape around the face(s) instead of being scaled to fit.
    */
   aspect?: number;
+  /** Cut off empty margins (logos): see logoContentBounds. */
+  trim?: boolean;
 }
 
 /**
@@ -112,6 +117,95 @@ export function coverCropRect(width: number, height: number, aspect: number) {
   return { x: 0, y: Math.round((height - h) / 4), width, height: h };
 }
 
+/** A pixel that is neither (nearly) transparent nor (nearly) white. */
+function isInk(data: Uint8ClampedArray, i: number): boolean {
+  return data[i + 3] > 24 && Math.min(data[i], data[i + 1], data[i + 2]) < 235;
+}
+
+/**
+ * The drawn part of a logo: the smallest box holding every pixel that is not
+ * near-white or transparent, as { x, y, width, height } in pixels, or null
+ * for a blank image. A thin line along an edge, apart from the logo (the
+ * frame some exported images have), is left out.
+ */
+export function logoContentBounds(data: Uint8ClampedArray, width: number, height: number): { x: number; y: number; width: number; height: number } | null {
+  const inkInRow = (y: number, x0: number, x1: number) => {
+    for (let x = x0; x <= x1; x++) if (isInk(data, (y * width + x) * 4)) return true;
+    return false;
+  };
+  const inkInColumn = (x: number, y0: number, y1: number) => {
+    for (let y = y0; y <= y1; y++) if (isInk(data, (y * width + x) * 4)) return true;
+    return false;
+  };
+  // First and last line with ink, skipping an edge line of at most `thin`
+  // lines that a blank gap separates from the rest.
+  const span = (count: number, hasInk: (i: number) => boolean): [number, number] | null => {
+    const ink = Array.from({ length: count }, (_, i) => hasInk(i));
+    let first = ink.indexOf(true);
+    let last = ink.lastIndexOf(true);
+    if (first < 0) return null;
+    const thin = Math.max(2, Math.round(count * 0.01));
+    const edgeRun = (from: number, step: 1 | -1) => {
+      let i = from;
+      while (i >= 0 && i < count && ink[i]) i += step;
+      return Math.abs(i - from);
+    };
+    if (first === 0) {
+      const run = edgeRun(0, 1);
+      const next = ink.indexOf(true, run);
+      if (run <= thin && next > run) first = next;
+    }
+    if (last === count - 1) {
+      const run = edgeRun(count - 1, -1);
+      const prev = ink.lastIndexOf(true, count - 1 - run);
+      if (run <= thin && prev >= first && prev < count - 1 - run) last = prev;
+    }
+    return [first, last];
+  };
+  const rows = span(height, (y) => inkInRow(y, 0, width - 1));
+  if (!rows) return null;
+  const cols = span(width, (x) => inkInColumn(x, rows[0], rows[1]));
+  if (!cols) return null;
+  // Rows again, now only within the kept columns (drops a frame's side lines' ends).
+  const rows2 = span(height, (y) => y >= rows[0] && y <= rows[1] && inkInRow(y, cols[0], cols[1]));
+  if (!rows2) return null;
+  return { x: cols[0], y: rows2[0], width: cols[1] - cols[0] + 1, height: rows2[1] - rows2[0] + 1 };
+}
+
+/** A logo with its empty margins cut off (logoContentBounds), as PNG; unchanged if blank. */
+function toTrimmedPngDataUrl(dataUrl: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx || !w || !h) return resolve(null);
+      ctx.drawImage(img, 0, 0);
+      const box = logoContentBounds(ctx.getImageData(0, 0, w, h).data, w, h);
+      if (!box) return resolve(canvas.toDataURL("image/png"));
+      // A little air around the logo, as a share of its longer side.
+      const pad = Math.round(Math.max(box.width, box.height) * 0.04);
+      const x = Math.max(0, box.x - pad);
+      const y = Math.max(0, box.y - pad);
+      const cw = Math.min(w, box.x + box.width + pad) - x;
+      const ch = Math.min(h, box.y + box.height + pad) - y;
+      const out = document.createElement("canvas");
+      out.width = cw;
+      out.height = ch;
+      const outCtx = out.getContext("2d");
+      if (!outCtx) return resolve(null);
+      outCtx.drawImage(canvas, x, y, cw, ch, 0, 0, cw, ch);
+      resolve(out.toDataURL("image/png"));
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
 /** Crops a data URL to `aspect` (see coverCropRect), as JPEG. */
 function toCroppedDataUrl(dataUrl: string, aspect: number): Promise<string | null> {
   return new Promise((resolve) => {
@@ -158,6 +252,7 @@ export async function loadPdfImage(url: string, options?: PdfImageOptions): Prom
     if (!dataUrl) return null;
     // Cloudinary already cropped it; anything else is trimmed here.
     if (options?.aspect && !isCloudinaryImage(url)) return await toCroppedDataUrl(dataUrl, options.aspect);
+    if (options?.trim) return (await toTrimmedPngDataUrl(dataUrl)) ?? (pdfImageFormat(dataUrl) ? dataUrl : null);
     return pdfImageFormat(dataUrl) ? dataUrl : await toPngDataUrl(dataUrl);
   } catch {
     return null;
