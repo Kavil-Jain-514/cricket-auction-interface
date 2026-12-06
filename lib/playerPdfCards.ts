@@ -4,8 +4,9 @@
 // (players:mergeCouple: its partner has a name) becomes two cards side by
 // side, with the couple's player number and a "merged" tag.
 // Couple tournaments: two cells a row, registered couples first, then merged
-// couples (a row each), then solos; every card gives the rank (coupleRank).
-import { coupleMemberNames } from "@/lib/couple";
+// couples (a row each), then solos; every card gives each member's own rank
+// and the couple's combined rank (coupleRank).
+import { coupleMemberGenders, coupleMemberNames } from "@/lib/couple";
 import { coupleEntryKind, coupleRank, orderForCouplePdf } from "@/convex/coupleEntries";
 
 /** The player fields the PDF reads (players:listByTournament, staff view). */
@@ -19,8 +20,10 @@ export interface PdfSourcePlayer {
   role: string | string[];
   battingBowlingHand: string;
   ranking?: number;
+  gender?: "male" | "female";
   partner?: {
     name?: string;
+    gender?: "male" | "female";
     photoUrl?: string;
     age?: number;
     phoneNumber?: string;
@@ -47,8 +50,31 @@ export interface PdfPlayerCard {
   ranking?: number;
   /** One of a merged couple's two cards. */
   merged: boolean;
-  /** Couple tournaments: "Couple rank 16.5", "Rank 8  |  Couple rank 17" (merged), "Rank 9" (solo). */
+  /** Couple tournaments: "Male 8 + Female 8.5 = Couple rank 16.5", "Rank 8  |  Couple rank 17" (merged), "Rank 9" (solo). */
   rankText?: string;
+}
+
+/**
+ * A couple tournament entry's ranks in one line: a registered couple's
+ * "Male 8 + Female 8.5 = Couple rank 16.5", a merged couple's
+ * "Ravi 8 + Arjun 9 = Couple rank 17", a solo's "Rank 9". Members without a
+ * rank are left out; undefined when there is no rank at all.
+ */
+export function entryRankText(entry: Pick<PdfSourcePlayer, "name" | "ranking" | "gender" | "partner">): string | undefined {
+  const partner = entry.partner;
+  if (!partner) return entry.ranking !== undefined ? `Rank ${entry.ranking}` : undefined;
+  const merged = partner.name !== undefined;
+  const genders = coupleMemberGenders(entry);
+  const names = merged ? coupleMemberNames({ name: entry.name, partner }) : null;
+  const label = (which: "first" | "second") =>
+    (names?.[which] || genders[which] || (which === "first" ? "Player 1" : "Player 2")).trim();
+  const members = [
+    entry.ranking !== undefined ? `${label("first")} ${entry.ranking}` : undefined,
+    partner.ranking !== undefined ? `${label("second")} ${partner.ranking}` : undefined,
+  ].filter(Boolean);
+  const total = coupleRank(entry);
+  if (members.length === 0) return undefined;
+  return total !== undefined ? `${members.join(" + ")} = Couple rank ${total}` : members.join("  |  ");
 }
 
 /**
@@ -76,9 +102,8 @@ export function pdfPlayerCards(
     const total = couple ? coupleRank(p) : undefined;
     const rank = (own: number | undefined): string | undefined => {
       if (!couple) return undefined;
-      if (kind === "solo") return own !== undefined ? `Rank ${own}` : undefined;
+      if (kind !== "merged") return entryRankText(p);
       const coupleText = total !== undefined ? `Couple rank ${total}` : undefined;
-      if (kind === "couple") return coupleText;
       return [own !== undefined ? `Rank ${own}` : undefined, coupleText].filter(Boolean).join("  |  ") || undefined;
     };
     const own = {
