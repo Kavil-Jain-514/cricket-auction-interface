@@ -209,7 +209,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       const colGap = 2;
       const rowGap = 2;
 
-      // 9 rows a page: 3 cards a row, or 2 in couple tournaments (two
+      // 9 rows of 3 cards a page; couple tournaments: 6 rows of 2 (two
       // couples, or one merged couple's two cards; lib/playerPdfCards.ts).
       const cols = couple ? 2 : 3;
       // Every person's own card: a merged couple is two cards side by side
@@ -217,12 +217,16 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       // Names cleaned of emoji etc. the PDF font cannot draw (lib/pdfText.ts).
       const cells = pdfPlayerCards(playersToExport, cols, { couple }).map(c => c && { ...c, name: pdfSafeText(c.name) });
       const cards = cells.filter((c): c is PdfPlayerCard => c !== null);
-      const rows = 9;
+      const rows = couple ? 6 : 9;
       const cardsPerPage = cols * rows;
       const cardWidth = (contentWidth - (cols - 1) * colGap) / cols;
       const headerHeight = 32; // Space for tournament header
       const gridHeight = pageHeight - headerHeight - margin;
       const cardHeight = (gridHeight - (rows - 1) * rowGap) / rows;
+      // The card's text is laid out for a 9-row card; in a taller card it
+      // sits in the middle.
+      const nineRowCardHeight = (gridHeight - 8 * rowGap) / 9;
+      const textShift = Math.max(0, (cardHeight - nineRowCardHeight) / 2);
       // Couple photos show two people: give them more width.
       const photoWidth = couple ? 32 : 25; // mm
 
@@ -328,7 +332,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
           return pdf.getTextWidth(t);
         }, { maxSize: couple ? 8.5 : 7.5, minSize: 6 });
         pdf.setFontSize(name.fontSize);
-        pdf.text(name.lines, textX, y + 6, { lineHeightFactor: 1.15 });
+        pdf.text(name.lines, textX, y + textShift + 6, { lineHeightFactor: 1.15 });
 
         const linesOffset = name.lines.length > 1 ? 3 : 0;
 
@@ -339,7 +343,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
         const ageText = player.age ? `${player.age} yrs` : '';
         const phoneText = player.phoneNumber || '';
         const separator = ageText && phoneText ? '  |  ' : '';
-        pdf.text(fitLine(`${ageText}${separator}${phoneText}`), textX, y + 9 + linesOffset);
+        pdf.text(fitLine(`${ageText}${separator}${phoneText}`), textX, y + textShift + 9 + linesOffset);
 
         // Player type - smallest font, below age (only when a role is available)
         if (hasRole) {
@@ -347,7 +351,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
           pdf.setFillColor(roleColor[0], roleColor[1], roleColor[2]);
           const roleDisplayText = fitLine(getRoleDisplay(player.role));
           const roleBadgeWidth = pdf.getTextWidth(roleDisplayText) + 4;
-          const roleBadgeY = y + 11.5 + linesOffset;
+          const roleBadgeY = y + textShift + 11.5 + linesOffset;
           pdf.roundedRect(textX, roleBadgeY, roleBadgeWidth, 4, 0.8, 0.8, 'F');
           pdf.setTextColor(255, 255, 255);
           pdf.setFont('helvetica', 'bold');
@@ -358,7 +362,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
         pdf.setFontSize(6);
         pdf.setFont('helvetica', 'normal');
         pdf.setTextColor(51, 65, 85); // slate-700
-        pdf.text(fitLine(player.battingBowlingHand), textX, y + 18.5 + linesOffset);
+        pdf.text(fitLine(player.battingBowlingHand), textX, y + textShift + 18.5 + linesOffset);
 
         // Couple tournaments: each member's rank and the couple's total, on a
         // line of its own (lib/playerPdfCards.ts), clear of the MERGED tag.
@@ -366,7 +370,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
           pdf.setFont('helvetica', 'bold');
           pdf.setTextColor(180, 83, 9); // amber-700
           const rankWidth = textMaxWidth - (player.merged ? 13 : 0);
-          pdf.text(truncateToWidth(player.rankText, rankWidth, t => pdf.getTextWidth(t)), textX, y + 21.5 + linesOffset);
+          pdf.text(truncateToWidth(player.rankText, rankWidth, t => pdf.getTextWidth(t)), textX, y + textShift + 21.5 + linesOffset);
         }
 
         // Merged couple: both cards carry the couple's number and this tag.
