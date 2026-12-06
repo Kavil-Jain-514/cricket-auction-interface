@@ -66,3 +66,44 @@ describe("pdfPlayerCards", () => {
     expect(pdfPlayerCards([renamed], 3)[0]).toMatchObject({ name: "Team Ravi" });
   });
 });
+
+describe("pdfPlayerCards — couple tournaments (2 per row)", () => {
+  const couple = (id: string, number: number, ranks: [number, number] = [8, 8.5]) =>
+    solo(id, `Couple ${id}`, { playerNumber: number, ranking: ranks[0], partner: { role: ["Bowler"], battingBowlingHand: "Right-handed", ranking: ranks[1] } });
+  const names = (cells: ReturnType<typeof pdfPlayerCards>) => cells.map((c) => c?.name ?? null);
+
+  test("registered couples first, then merged couples (one per row), then solos, by player number", () => {
+    const cells = pdfPlayerCards(
+      [solo("s", "Meera", { playerNumber: 1, ranking: 9 }), merged("m", 2), couple("b", 4), couple("a", 3), couple("c", 5)],
+      2,
+      { couple: true },
+    );
+    expect(names(cells)).toEqual([
+      "Couple a", "Couple b",
+      "Couple c", null, // the merged pair starts its own row
+      "Ravi", "Arjun",
+      "Meera",
+    ]);
+  });
+
+  test("solos share rows two at a time and start a new row after the couples", () => {
+    const cells = pdfPlayerCards([couple("a", 1), solo("x", "X", { playerNumber: 2 }), solo("y", "Y", { playerNumber: 3 })], 2, { couple: true });
+    expect(names(cells)).toEqual(["Couple a", null, "X", "Y"]);
+  });
+
+  test("cards say the couple's combined rank; merged cards also give each player's own", () => {
+    const cells = pdfPlayerCards([couple("a", 1, [8, 8.5]), merged("m", 2), solo("s", "Meera", { playerNumber: 3, ranking: 9.5 })], 2, { couple: true });
+    const byName = Object.fromEntries(cells.filter((c) => c !== null).map((c) => [c.name, c.rankText]));
+    expect(byName).toEqual({
+      "Couple a": "Couple rank 16.5",
+      Ravi: "Rank 8  |  Couple rank 17",
+      Arjun: "Rank 9  |  Couple rank 17",
+      Meera: "Rank 9.5",
+    });
+  });
+
+  test("standard tournaments keep their order and show no rank", () => {
+    const cells = pdfPlayerCards([solo("b", "B", { playerNumber: 2, ranking: 8 }), solo("a", "A", { playerNumber: 1 })], 3);
+    expect(cells.map((c) => [c?.name, c?.rankText])).toEqual([["B", undefined], ["A", undefined]]);
+  });
+});

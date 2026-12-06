@@ -453,11 +453,11 @@ export function partnerLabel(partner: Partner): string {
 export const COUPLE_TYPES = ["All-Rounder", "Batter", "Bowler"];
 
 /** Rankings a couple-tournament entry may pick (the forms' dropdown). */
-export const RANKING_OPTIONS = [7, 8, 9, 10] as const;
+export const RANKING_OPTIONS = [7, 7.5, 8, 8.5, 9, 9.5, 10] as const;
 
 function rankingError(ranking: number | undefined, label: string): string | null {
   if (ranking === undefined) return `${label} is required`;
-  return (RANKING_OPTIONS as readonly number[]).includes(ranking) ? null : `${label} must be 7, 8, 9 or 10`;
+  return (RANKING_OPTIONS as readonly number[]).includes(ranking) ? null : `${label} must be 7, 7.5, 8, 8.5, 9, 9.5 or 10`;
 }
 
 function coupleTypeError(role: readonly string[] | undefined): string | null {

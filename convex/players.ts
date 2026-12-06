@@ -12,6 +12,7 @@ import { genderValidator, partnerValidator } from "./ruleValidators";
 import { toPublicPlayer } from "./projections";
 import { captainIdsOf, categoryFor, effectiveBasePrice } from "./bidRules";
 import { assertPlayerCapacity } from "./plans";
+import { orderForCouplePdf } from "./coupleEntries";
 import { isAllowedPlayerPhoto } from "./uploads";
 import type { Doc, Id } from "./_generated/dataModel";
 
@@ -791,6 +792,51 @@ export const splitCouple = mutation({
     });
 
     return { success: true as const, partnerId };
+  },
+});
+
+/**
+ * Couple tournaments: number every entry 1..N in the players PDF's order
+ * (registered couples, merged couples, solos; orderForCouplePdf), so the PDF
+ * and the auction screen show the same numbers. Only before the auction
+ * starts: once a player has been in it, numbers are what people bid on.
+ */
+export const renumberInPdfOrder = mutation({
+  args: { tournamentId: v.id("tournaments") },
+  handler: async (ctx, args) => {
+    const tournament = await ctx.db.get(args.tournamentId);
+    if (!tournament) throw new ConvexError("Tournament not found");
+    const admin = await requireTournamentRole(ctx, args.tournamentId, OWNER_ONLY);
+    if (tournament.settings.format !== "couple") {
+      throw new ConvexError("Players can only be renumbered this way in couple tournaments");
+    }
+    const players = await ctx.db
+      .query("players")
+      .withIndex("by_tournament", (q) => q.eq("tournamentId", args.tournamentId))
+      .collect();
+    if (players.some((p) => p.auctionStatus !== "pending")) {
+      throw new ConvexError("Player numbers can only be changed before the auction starts");
+    }
+
+    const now = Date.now();
+    const changes = orderForCouplePdf(players)
+      .map((p, index) => ({ id: p._id, from: p.playerNumber, to: index + 1 }))
+      .filter((c) => c.from !== c.to);
+    for (const c of changes) await ctx.db.patch(c.id, { playerNumber: c.to, updatedAt: now });
+
+    if (changes.length > 0) {
+      await logAdminAction(ctx, {
+        userId: admin._id,
+        userEmail: admin.email,
+        action: "renumber_players",
+        targetType: "tournament",
+        targetId: args.tournamentId,
+        previousData: changes.map((c) => ({ playerId: c.id, playerNumber: c.from })),
+        newData: changes.map((c) => ({ playerId: c.id, playerNumber: c.to })),
+        tournamentId: args.tournamentId,
+      });
+    }
+    return { success: true as const, changed: changes.length };
   },
 });
 

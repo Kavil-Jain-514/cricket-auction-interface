@@ -16,13 +16,15 @@ import { PlayerForm } from '@/components/players/PlayerForm';
 import { PlayerDetailsModal } from '@/components/players/PlayerDetailsModal';
 import { MergeCoupleDialog } from '@/components/players/MergeCoupleDialog';
 import { isCoupleFormat } from '@/lib/couple';
+import { orderForCouplePdf } from '@/convex/coupleEntries';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { toast } from 'sonner';
 import { getErrorMessage, getRoles, getRoleDisplay } from '@/lib/utils';
 import jsPDF from 'jspdf';
 import { loadPdfImage, mapWithConcurrency, pdfImageFormat } from '@/lib/pdfImages';
 import { pdfPlayerCards, type PdfPlayerCard } from '@/lib/playerPdfCards';
 import { pdfSafeText } from '@/lib/pdfText';
-import { drawContainedImage, drawSponsorGrid, fitTitleLines, loadPdfBranding, sponsorGridHeight } from '@/lib/pdfBranding';
+import { drawContainedImage, drawSponsorGrid, fitTitleLines, loadPdfBranding, sponsorGridHeight, truncateToWidth } from '@/lib/pdfBranding';
 
 const PDF_IMAGE_CONCURRENCY = 6;
 const PDF_SPONSOR_LAYOUT = { tileW: 34, tileH: 20, gap: 4 };
@@ -47,6 +49,8 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
   const allPlayers = useQuery(api.players.listByTournament, { tournamentId });
   const teams = useQuery(api.teams.listByTournament, { tournamentId });
   const deleteAllPlayers = useMutation(api.players.deleteAllByTournament);
+  const renumberInPdfOrder = useMutation(api.players.renumberInPdfOrder);
+  const confirm = useConfirm();
   const { canManage } = useTournamentRole(tournamentId);
   const coupleFormat = isCoupleFormat(tournament?.settings.format);
 
@@ -113,9 +117,35 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
     }
 
     // Optionally exclude team captains from the exported list.
-    const playersToExport = includeCaptains
+    let playersToExport = includeCaptains
       ? allPlayers
       : allPlayers.filter(p => !captainPlayerIds.has(p._id));
+
+    // Couple tournaments: before the auction, offer to number players 1..N in
+    // the PDF's order so the PDF and the auction screen agree.
+    const couple = isCoupleFormat(tournament?.settings.format);
+    if (couple && canManage && allPlayers.every(p => p.auctionStatus === 'pending')) {
+      const ordered = orderForCouplePdf(allPlayers);
+      if (ordered.some((p, i) => p.playerNumber !== i + 1)) {
+        const renumber = await confirm({
+          title: 'Number players in PDF order?',
+          description: `Players will be numbered 1 to ${ordered.length} in the order the PDF lists them: couples, then merged couples, then solo players. The auction screen uses the same numbers. You can do this until the auction starts.`,
+          confirmText: 'Renumber and download',
+          cancelText: 'Keep current numbers',
+        });
+        if (renumber) {
+          try {
+            await renumberInPdfOrder({ tournamentId });
+          } catch (error) {
+            toast.error(getErrorMessage(error, 'Could not renumber the players'));
+            return;
+          }
+          const numberOf = new Map(ordered.map((p, i) => [p._id, i + 1]));
+          playersToExport = playersToExport.map(p => ({ ...p, playerNumber: numberOf.get(p._id) }));
+          toast.success(`Players numbered 1 to ${ordered.length}`);
+        }
+      }
+    }
 
     if (playersToExport.length === 0) {
       toast.error('No players to download');
@@ -151,21 +181,22 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       const colGap = 2;
       const rowGap = 2;
 
-      // Card dimensions - 3 columns × 9 rows = 27 players per page
-      const cols = 3;
+      // 9 rows a page: 3 cards a row, or 2 in couple tournaments (two
+      // couples, or one merged couple's two cards; lib/playerPdfCards.ts).
+      const cols = couple ? 2 : 3;
       // Every person's own card: a merged couple is two cards side by side
       // (null = an empty cell that keeps a pair in one row).
       // Names cleaned of emoji etc. the PDF font cannot draw (lib/pdfText.ts).
-      const cells = pdfPlayerCards(playersToExport, cols).map(c => c && { ...c, name: pdfSafeText(c.name) });
+      const cells = pdfPlayerCards(playersToExport, cols, { couple }).map(c => c && { ...c, name: pdfSafeText(c.name) });
       const cards = cells.filter((c): c is PdfPlayerCard => c !== null);
-      const showRanking = isCoupleFormat(tournament?.settings.format);
       const rows = 9;
-      const cardsPerPage = cols * rows; // 27
+      const cardsPerPage = cols * rows;
       const cardWidth = (contentWidth - (cols - 1) * colGap) / cols;
       const headerHeight = 32; // Space for tournament header
       const gridHeight = pageHeight - headerHeight - margin;
       const cardHeight = (gridHeight - (rows - 1) * rowGap) / rows;
-      const photoWidth = 25; // Photo width in mm
+      // Couple photos show two people: give them more width.
+      const photoWidth = couple ? 32 : 25; // mm
 
       // Load player photos a few at a time (Cloudinary direct, Drive via the
       // proxy), cropped around the face to the photo box's shape.
@@ -354,22 +385,21 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
         }
 
 
-        // Text content - right of photo
+        // Text content - right of photo, kept inside the card's border.
         const textX = photoX + actualPhotoWidth + 2.5;
-        const textMaxWidth = cardWidth - actualPhotoWidth;
-        // Player name - big bold font wrapped
+        const textMaxWidth = x + cardWidth - 2 - textX;
+        const fitLine = (text: string) => truncateToWidth(text, textMaxWidth, t => pdf.getTextWidth(t));
+        // Player name: bold, up to two lines, smaller only when it must be.
         pdf.setTextColor(15, 23, 42); // slate-900
-        pdf.setFontSize(7.5);
         pdf.setFont('helvetica', 'bold');
+        const name = fitTitleLines(player.name.toUpperCase(), textMaxWidth, (t, size) => {
+          pdf.setFontSize(size);
+          return pdf.getTextWidth(t);
+        }, { maxSize: couple ? 8.5 : 7.5, minSize: 6 });
+        pdf.setFontSize(name.fontSize);
+        pdf.text(name.lines, textX, y + 6, { lineHeightFactor: 1.15 });
 
-        const nameLines = pdf.splitTextToSize(player.name.toUpperCase(), textMaxWidth - 1);
-        if (nameLines.length > 2) {
-          nameLines.length = 2;
-          nameLines[1] = nameLines[1].substring(0, nameLines[1].length - 2) + '..';
-        }
-        pdf.text(nameLines, textX, y + 6);
-
-        const linesOffset = nameLines.length > 1 ? 3 : 0;
+        const linesOffset = name.lines.length > 1 ? 3 : 0;
 
         // Age & Phone number side by side, below name
         pdf.setFontSize(6);
@@ -378,13 +408,13 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
         const ageText = player.age ? `${player.age} yrs` : '';
         const phoneText = player.phoneNumber || '';
         const separator = ageText && phoneText ? '  |  ' : '';
-        pdf.text(`${ageText}${separator}${phoneText}`, textX, y + 9 + linesOffset);
+        pdf.text(fitLine(`${ageText}${separator}${phoneText}`), textX, y + 9 + linesOffset);
 
         // Player type - smallest font, below age (only when a role is available)
         if (hasRole) {
           pdf.setFontSize(6);
           pdf.setFillColor(roleColor[0], roleColor[1], roleColor[2]);
-          const roleDisplayText = getRoleDisplay(player.role);
+          const roleDisplayText = fitLine(getRoleDisplay(player.role));
           const roleBadgeWidth = pdf.getTextWidth(roleDisplayText) + 4;
           const roleBadgeY = y + 11.5 + linesOffset;
           pdf.roundedRect(textX, roleBadgeY, roleBadgeWidth, 4, 0.8, 0.8, 'F');
@@ -393,13 +423,13 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
           pdf.text(roleDisplayText, textX + 2, roleBadgeY + 3);
         }
 
-        // Player Batting/Bowling Hand, and the ranking in couple tournaments
+        // Player Batting/Bowling Hand, and the rank in couple tournaments
+        // (a couple's is both members' added up: lib/playerPdfCards.ts)
         pdf.setFontSize(6);
         pdf.setFont('helvetica', 'normal');
         pdf.setTextColor(51, 65, 85); // slate-700
-        const rankText = showRanking && player.ranking !== undefined ? `Rank ${player.ranking}` : '';
-        const handLine = [player.battingBowlingHand, rankText].filter(Boolean).join('  |  ');
-        pdf.text(handLine, textX, y + 18.5 + linesOffset);
+        const handLine = [player.battingBowlingHand, player.rankText].filter(Boolean).join('  |  ');
+        pdf.text(fitLine(handLine), textX, y + 18.5 + linesOffset);
 
         // Merged couple: both cards carry the couple's number and this tag.
         if (player.merged) {
@@ -474,7 +504,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
     } finally {
       setIsGeneratingPDF(false);
     }
-  }, [allPlayers, tournament, captainPlayerIds]);
+  }, [allPlayers, tournament, captainPlayerIds, canManage, confirm, renumberInPdfOrder, tournamentId]);
 
 
   return (
