@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitContain, fitTitleLines, sponsorColumns, sponsorGridHeight } from "./pdfBranding";
+import { fitContain, fitTitleLines, sponsorColumns, sponsorGridHeight, truncateToWidth } from "./pdfBranding";
 
 const layout = { tileW: 30, tileH: 18, gap: 4 };
 
@@ -60,5 +60,17 @@ describe("fitTitleLines", () => {
     expect(fit.lines).toHaveLength(2);
     fit.lines.forEach((l) => expect(measure(l, 10)).toBeLessThanOrEqual(50));
     expect(fit.lines[1].endsWith("...")).toBe(true);
+  });
+});
+
+describe("truncateToWidth", () => {
+  const measure = (text: string) => text.length;
+  it("leaves text that fits alone", () => {
+    expect(truncateToWidth("Right-handed", 20, measure)).toBe("Right-handed");
+  });
+  it("cuts text that doesn't fit and ends it with ...", () => {
+    const cut = truncateToWidth("Right-handed  |  Couple rank 16.5", 15, measure);
+    expect(cut).toBe("Right-handed...");
+    expect(cut.length).toBeLessThanOrEqual(15);
   });
 });

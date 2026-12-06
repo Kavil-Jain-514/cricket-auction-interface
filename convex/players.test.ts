@@ -232,7 +232,12 @@ describe("couple tournaments — players.create / update", () => {
     await expect(asAdmin.mutation(api.players.update, { id, partner: { ...partner, age: 2 } })).rejects.toThrow(/Female: Age/);
     await expect(asAdmin.mutation(api.players.update, { id, partner: null })).rejects.toThrow(/gender/i);
 
-    await expect(asAdmin.mutation(api.players.update, { id, ranking: 11 })).rejects.toThrow(/Ranking must be 7, 8, 9 or 10/);
+    await expect(asAdmin.mutation(api.players.update, { id, ranking: 11 })).rejects.toThrow(/Ranking must be 7, 7.5, 8, 8.5, 9, 9.5 or 10/);
+    await expect(asAdmin.mutation(api.players.update, { id, ranking: 8.25 })).rejects.toThrow(/Ranking must be 7, 7.5, 8, 8.5, 9, 9.5 or 10/);
+    // Half points are allowed for both members.
+    await asAdmin.mutation(api.players.update, { id, ranking: 7.5, partner: { ...partner, ranking: 9.5 } });
+    expect(await t.run((ctx) => ctx.db.get(id))).toMatchObject({ ranking: 7.5, partner: { ranking: 9.5 } });
+    await asAdmin.mutation(api.players.update, { id, ranking: 7 });
     await asAdmin.mutation(api.players.update, { id, partner: { ...partner, ranking: 8 } });
     expect((await t.run((ctx) => ctx.db.get(id)))?.partner?.ranking).toBe(8);
     await asAdmin.mutation(api.players.update, { id, name: "Ravi", partner: null, gender: "male" });
