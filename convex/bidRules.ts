@@ -56,14 +56,15 @@ export function formatPrice(amount: number, symbol = "₹"): string {
 }
 
 /**
- * A team's whole purse: the tournament base purse plus any admin adjustments.
+ * A team's whole purse: its own purse (couple tournaments, teams:setTeamPurses)
+ * or else the tournament base purse, plus any admin adjustments.
  * The money invariant is purseRemaining + purseSpent == teamPurseTotal.
  */
 export function teamPurseTotal(
   basePurse: number,
-  team: { purseAdjustment?: number },
+  team: { purse?: number; purseAdjustment?: number },
 ): number {
-  return basePurse + (team.purseAdjustment ?? 0);
+  return (team.purse ?? basePurse) + (team.purseAdjustment ?? 0);
 }
 
 /**

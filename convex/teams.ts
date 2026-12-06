@@ -15,7 +15,8 @@ import { auctionHasStarted } from "./auctionLifecycle";
 import { deleteTeamMembershipData, findOwnerMembership } from "./members";
 import { Doc, Id } from "./_generated/dataModel";
 import { toPublicPlayer } from "./projections";
-import { validateOwnerName, validateTeamColours, validateTeamName } from "./validation";
+import { MAX_BASE_PURSE, validateOwnerName, validateTeamColours, validateTeamName } from "./validation";
+import { formatPrice, isWholeRupees, teamPurseTotal } from "./bidRules";
 import { assertImageUrl, isAllowedPlayerPhoto } from "./uploads";
 
 const LOGO_MESSAGE = "Upload the logo with the form's upload button";
@@ -405,6 +406,88 @@ export const update = mutation({
     });
 
     return { success: true };
+  },
+});
+
+/**
+ * Couple tournaments: give teams their own purse in place of the base purse
+ * (null puts a team back on the base purse). All or nothing. Like the base
+ * purse, locked while the auction is running and never below what a team has
+ * already spent; purseRemaining moves so remaining + spent stays the total.
+ */
+export const setTeamPurses = mutation({
+  args: {
+    tournamentId: v.id("tournaments"),
+    purses: v.array(
+      v.object({
+        teamId: v.id("teams"),
+        purse: v.union(v.number(), v.null()),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const tournament = await ctx.db.get(args.tournamentId);
+    if (!tournament) throw new ConvexError("Tournament not found");
+    const admin = await requireTournamentRole(ctx, args.tournamentId, OWNER_ONLY);
+
+    if (tournament.settings.format !== "couple") {
+      throw new ConvexError("Different team purses are only for couple tournaments");
+    }
+    const rooms = await ctx.db
+      .query("auctionRooms")
+      .withIndex("by_tournament", (q) => q.eq("tournamentId", args.tournamentId))
+      .collect();
+    if (rooms.some((r) => r.status === "live" || r.status === "paused")) {
+      throw new ConvexError(
+        "Team purses are locked while the auction is running. Restart the auction to change them.",
+      );
+    }
+
+    const basePurse = tournament.settings.basePurse;
+    const changes: Array<{ team: Doc<"teams">; purse: number | undefined }> = [];
+    const seen = new Set<Id<"teams">>();
+    for (const entry of args.purses) {
+      if (seen.has(entry.teamId)) throw new ConvexError("Each team can be listed once");
+      seen.add(entry.teamId);
+      const team = await ctx.db.get(entry.teamId);
+      if (!team || team.tournamentId !== args.tournamentId) {
+        throw new ConvexError("That team is not in this tournament");
+      }
+      if (entry.purse !== null) {
+        if (!isWholeRupees(entry.purse) || entry.purse <= 0) {
+          throw new ConvexError(`A team purse must be a whole number of rupees above ₹0 (${team.name})`);
+        }
+        if (entry.purse > MAX_BASE_PURSE) {
+          throw new ConvexError(`A team purse can be at most ${formatPrice(MAX_BASE_PURSE)} (${team.name})`);
+        }
+      }
+      const purse = entry.purse ?? undefined;
+      const total = teamPurseTotal(basePurse, { ...team, purse });
+      if (team.purseSpent > total) {
+        throw new ConvexError(
+          `${team.name} has already spent ${formatPrice(team.purseSpent)}, more than a purse of ${formatPrice(total)}. Correct their sales first.`,
+        );
+      }
+      if (purse !== team.purse) changes.push({ team, purse });
+    }
+
+    const now = Date.now();
+    for (const { team, purse } of changes) {
+      const purseRemaining = teamPurseTotal(basePurse, { ...team, purse }) - team.purseSpent;
+      await ctx.db.patch(team._id, { purse, purseRemaining, updatedAt: now });
+      await logAdminAction(ctx, {
+        userId: admin._id,
+        userEmail: admin.email,
+        action: "set_team_purse",
+        targetType: "team",
+        targetId: team._id,
+        previousData: { purse: team.purse ?? null, purseRemaining: team.purseRemaining },
+        newData: { purse: purse ?? null, purseRemaining },
+        tournamentId: args.tournamentId,
+      });
+    }
+
+    return { success: true, changed: changes.length };
   },
 });
 

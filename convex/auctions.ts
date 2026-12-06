@@ -1884,8 +1884,8 @@ export const getAuctionHistory = query({
  * ADMIN-ONLY reconciliation — proves every purse and status count is correct.
  *
  * For each team: purseSpent must equal the sum of its sold players' soldPrice,
- * and purseRemaining + purseSpent must equal settings.basePurse plus the
- * team's purseAdjustment. Player counts
+ * and purseRemaining + purseSpent must equal the team's purse (its own, else
+ * settings.basePurse) plus its purseAdjustment. Player counts
  * per status must match the denormalized tournament.auctionCounts.
  *
  * Reads only the tournament, its teams and its players — never the auction
@@ -1953,9 +1953,7 @@ export const getReconciliation = query({
         issues.push({
           kind: "purse_total",
           teamId: team._id,
-          message: team.purseAdjustment
-            ? `${team.name}: remaining ${formatRupees(team.purseRemaining)} + spent ${formatRupees(team.purseSpent)} ≠ base purse ${formatRupees(basePurse)} + adjustments ${formatRupees(team.purseAdjustment)}`
-            : `${team.name}: remaining ${formatRupees(team.purseRemaining)} + spent ${formatRupees(team.purseSpent)} ≠ base purse ${formatRupees(basePurse)}`,
+          message: `${team.name}: remaining ${formatRupees(team.purseRemaining)} + spent ${formatRupees(team.purseSpent)} ≠ ${team.purse !== undefined ? "team purse" : "base purse"} ${formatRupees(team.purse ?? basePurse)}${team.purseAdjustment ? ` + adjustments ${formatRupees(team.purseAdjustment)}` : ""}`,
         });
       }
     }

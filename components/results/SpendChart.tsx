@@ -33,7 +33,9 @@ export function SpendChart({ teams, basePurse }: SpendChartProps) {
   return (
     <figure className="space-y-3" aria-labelledby="spend-chart-title">
       <figcaption id="spend-chart-title" className="text-sm text-slate-400">
-        Purse spent per team, out of {formatCurrency(basePurse)}
+        {teams.every((t) => t.purseSpent + t.purseRemaining === basePurse)
+          ? `Purse spent per team, out of ${formatCurrency(basePurse)}`
+          : `Purse spent per team; bars run to the largest team purse, ${formatCurrency(scale)}`}
       </figcaption>
       <ul className="space-y-2.5">
         {sorted.map((team) => {
