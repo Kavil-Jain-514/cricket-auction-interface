@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coverCropRect, mapWithConcurrency, pdfImageFormat, pdfImageUrl } from "./pdfImages";
+import { coverCropRect, mapWithConcurrency, pdfImageFormat, pdfImageUrl, logoContentBounds } from "./pdfImages";
 
 describe("pdfImageUrl", () => {
   it("adds a resized JPEG transform to a plain Cloudinary URL", () => {
@@ -72,5 +72,45 @@ describe("coverCropRect — fills the PDF box without stretching", () => {
 
   it("leaves a photo that already has the box's shape alone", () => {
     expect(coverCropRect(300, 360, 300 / 360)).toEqual({ x: 0, y: 0, width: 300, height: 360 });
+  });
+});
+
+describe("logoContentBounds — trims a logo's empty margins", () => {
+  /** A w×h RGBA image, white and opaque, with `paint(x, y)` returning a colour for some pixels. */
+  const image = (w: number, h: number, paint: (x: number, y: number) => [number, number, number, number] | null) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const [r, g, b, a] = paint(x, y) ?? [255, 255, 255, 255];
+        data.set([r, g, b, a], (y * w + x) * 4);
+      }
+    }
+    return data;
+  };
+  const navy: [number, number, number, number] = [20, 30, 120, 255];
+
+  it("finds the drawn part of a logo on a white background", () => {
+    const data = image(100, 80, (x, y) => (x >= 10 && x < 90 && y >= 30 && y < 50 ? navy : null));
+    expect(logoContentBounds(data, 100, 80)).toEqual({ x: 10, y: 30, width: 80, height: 20 });
+  });
+
+  it("treats transparent pixels as empty", () => {
+    const data = image(50, 50, (x, y) => (x >= 20 && x < 30 && y >= 5 && y < 45 ? navy : [0, 0, 0, 0]));
+    expect(logoContentBounds(data, 50, 50)).toEqual({ x: 20, y: 5, width: 10, height: 40 });
+  });
+
+  it("ignores a thin border line along an edge (a scanned or exported frame)", () => {
+    // The logo in the middle, plus a 1px dark line across the bottom row.
+    const data = image(400, 292, (x, y) => (y === 291 ? [62, 62, 62, 255] : x >= 15 && x < 390 && y >= 110 && y < 180 ? navy : null));
+    expect(logoContentBounds(data, 400, 292)).toEqual({ x: 15, y: 110, width: 375, height: 70 });
+  });
+
+  it("keeps pale colours: only near-white counts as empty", () => {
+    const data = image(40, 40, (x, y) => (x >= 5 && x < 35 && y >= 10 && y < 30 ? [255, 236, 150, 255] : null));
+    expect(logoContentBounds(data, 40, 40)).toEqual({ x: 5, y: 10, width: 30, height: 20 });
+  });
+
+  it("returns null for a blank image", () => {
+    expect(logoContentBounds(image(10, 10, () => null), 10, 10)).toBeNull();
   });
 });

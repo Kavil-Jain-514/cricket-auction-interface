@@ -16,7 +16,8 @@ export async function loadPdfBranding(source: {
   organizationLogoUrl?: string;
   sponsors?: Array<{ name: string; logoUrl?: string }>;
 }): Promise<PdfBranding> {
-  const logo = (url?: string) => (url ? loadPdfImage(url, { format: "png", width: 400 }) : Promise.resolve(null));
+  // Empty margins cut off, so logos with lots of white space still show large.
+  const logo = (url?: string) => (url ? loadPdfImage(url, { format: "png", width: 400, trim: true }) : Promise.resolve(null));
   const [organizationLogo, sponsors] = await Promise.all([
     logo(source.organizationLogoUrl),
     mapWithConcurrency(source.sponsors ?? [], 4, async (s) => ({ name: pdfSafeText(s.name), logo: await logo(s.logoUrl) })),

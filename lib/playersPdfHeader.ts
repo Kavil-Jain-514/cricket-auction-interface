@@ -17,6 +17,35 @@ export interface PlayersPdfHeader {
   subtitle?: string;
 }
 
+/** Organisation logo tile: up to 20 mm tall and 46 mm wide, padding included. */
+const ORG_MAX_H = 20;
+const ORG_MAX_W = 46;
+const ORG_PAD = 1.5;
+
+/**
+ * The organisation logo's tile in mm, shaped to the logo: a wide logo gets a
+ * wide, shorter tile instead of shrinking into a square. Logos arrive with
+ * their empty margins already cut off (loadPdfBranding).
+ */
+export function orgLogoTileSize(aspect: number): { w: number; h: number } {
+  const innerH = ORG_MAX_H - 2 * ORG_PAD;
+  const innerMaxW = ORG_MAX_W - 2 * ORG_PAD;
+  if (!(aspect > 0)) return { w: ORG_MAX_H, h: ORG_MAX_H };
+  // Square or tall logos: the usual square tile.
+  if (aspect <= 1) return { w: ORG_MAX_H, h: ORG_MAX_H };
+  const w = Math.min(innerH * aspect, innerMaxW);
+  return { w: w + 2 * ORG_PAD, h: w / aspect + 2 * ORG_PAD };
+}
+
+function orgLogoTile(pdf: jsPDF, dataUrl: string): { w: number; h: number } {
+  try {
+    const { width, height } = pdf.getImageProperties(dataUrl);
+    return orgLogoTileSize(width / height);
+  } catch {
+    return orgLogoTileSize(1);
+  }
+}
+
 export function drawPlayersPdfHeader(pdf: jsPDF, header: PlayersPdfHeader, page: number, totalPages: number): void {
   const { margin, tournamentLogo, organizationLogo } = header;
   const pageWidth = pdf.internal.pageSize.getWidth();
@@ -46,7 +75,7 @@ export function drawPlayersPdfHeader(pdf: jsPDF, header: PlayersPdfHeader, page:
 
   // Center Tournament Logo and Name
   const logoSize = 18;
-  const orgSize = 20;
+  const org = organizationLogo ? orgLogoTile(pdf, organizationLogo) : null;
   if (header.tournamentName) {
     // Keep the title clear of the Bid11Pro brand (left) and the
     // organisation logo / page number (right), centred on the page.
@@ -55,7 +84,7 @@ export function drawPlayersPdfHeader(pdf: jsPDF, header: PlayersPdfHeader, page:
     const brandRight = margin + 20 + pdf.getTextWidth("Bid11Pro");
     pdf.setFontSize(7);
     pdf.setFont("helvetica", "normal");
-    const rightReserved = margin + (organizationLogo ? orgSize : pdf.getTextWidth(`Page ${totalPages} / ${totalPages}`) + 2);
+    const rightReserved = margin + (org ? org.w : pdf.getTextWidth(`Page ${totalPages} / ${totalPages}`) + 2);
     const side = Math.max(brandRight, rightReserved) + 3;
     const maxTitleWidth = pageWidth - 2 * side - (tournamentLogo ? logoSize + 4 : 0);
 
@@ -112,14 +141,16 @@ export function drawPlayersPdfHeader(pdf: jsPDF, header: PlayersPdfHeader, page:
     pdf.text(header.subtitle, pageWidth / 2, 28.5, { align: "center", charSpace: 0.6 });
   }
 
-  // Organisation logo (right side of header, on a white tile)
-  if (organizationLogo) {
-    const tileX = pageWidth - margin - orgSize;
+  // Organisation logo (right side of header, on a white tile shaped to the
+  // logo, centred on the header's middle line y = 15)
+  if (organizationLogo && org) {
+    const tileX = pageWidth - margin - org.w;
+    const tileY = 15 - org.h / 2;
     pdf.setFillColor(255, 255, 255);
-    pdf.setDrawColor(226, 232, 240); // slate-200
+    pdf.setDrawColor(203, 213, 225); // slate-300
     pdf.setLineWidth(0.3);
-    pdf.roundedRect(tileX, 5, orgSize, orgSize, 1.5, 1.5, "FD");
-    drawContainedImage(pdf, organizationLogo, tileX + 1.5, 6.5, orgSize - 3, orgSize - 3);
+    pdf.roundedRect(tileX, tileY, org.w, org.h, 1.5, 1.5, "FD");
+    drawContainedImage(pdf, organizationLogo, tileX + ORG_PAD, tileY + ORG_PAD, org.w - 2 * ORG_PAD, org.h - 2 * ORG_PAD);
   }
 
   // Page number (right side of header, under the organisation logo when there is one)
