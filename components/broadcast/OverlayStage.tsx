@@ -542,7 +542,8 @@ function boardMaxBid(team: OverlayTeam): { text: string; blocked: boolean } {
 
 /**
  * One side of the team board: a tile per team with its full name on top and
- * purse left, players left and max bid underneath. Both sides use the same
+ * purse left, players (couples, in couple tournaments) left and max bid
+ * underneath. Both sides use the same
  * row count so their tiles line up.
  */
 function TeamBoard({ view, teams, rows, side }: { view: OverlayView; teams: OverlayTeam[]; rows: number; side: 'left' | 'right' }) {
@@ -565,7 +566,7 @@ function TeamBoard({ view, teams, rows, side }: { view: OverlayView; teams: Over
           team.playersNeeded ?? (view.maxPlayersPerTeam ? Math.max(0, view.maxPlayersPerTeam - team.playerCount) : null);
         const stats = [
           { label: 'PURSE LEFT', text: formatCurrency(team.purseRemaining), muted: false },
-          { label: 'PLAYERS LEFT', text: playersLeft === null ? '–' : String(playersLeft), muted: false },
+          { label: view.tournament?.couple ? 'COUPLES LEFT' : 'PLAYERS LEFT', text: playersLeft === null ? '–' : String(playersLeft), muted: false },
           { label: 'MAX BID', text: maxBid.text, muted: maxBid.blocked },
         ];
         return (
@@ -599,7 +600,7 @@ function teamColumns(count: number): number {
   return 5;
 }
 
-/** Full-screen team table, opened from the Teams button: players bought, purse left and max bid. */
+/** Full-screen team table, opened from the Teams button: players (couples) bought, purse left and max bid. */
 export function TeamsPanel({ view, onClose }: { view: OverlayView; onClose: () => void }) {
   const t = THEMES[view.theme];
   const max = view.maxPlayersPerTeam;
@@ -640,7 +641,7 @@ export function TeamsPanel({ view, onClose }: { view: OverlayView; onClose: () =
             </div>
             <div className="flex items-end justify-between gap-4">
               <div>
-                <div className={`text-lg font-semibold tracking-wider ${t.muted}`}>PLAYERS</div>
+                <div className={`text-lg font-semibold tracking-wider ${t.muted}`}>{view.tournament?.couple ? 'COUPLES' : 'PLAYERS'}</div>
                 <div className="text-4xl font-extrabold tabular-nums">
                   {team.playerCount}{max ? <span className={`text-2xl font-semibold ${t.muted}`}>{` / ${max}`}</span> : null}
                 </div>

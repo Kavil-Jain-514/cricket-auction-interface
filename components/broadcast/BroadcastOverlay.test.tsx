@@ -258,6 +258,19 @@ describe("OverlayStage — layouts", () => {
     expect(html.slice(left)).not.toContain("truncate");
   });
 
+  test("couple tournaments: the team board and teams panel count couples, not players", () => {
+    const couple = { ...stageView, tournament: { ...stageView.tournament!, couple: true } };
+    const teams = [{ ...twoTeams[0], playersNeeded: 2 }, { ...twoTeams[1], playersNeeded: 3 }];
+    const board = renderToString(
+      <OverlayStage {...couple} leadingTeam={{ _id: "teamA", ...stageView.leadingTeam! }} teams={teams} maxPlayersPerTeam={3} />,
+    );
+    expect(board).toContain("COUPLES LEFT");
+    expect(board).not.toContain("PLAYERS LEFT");
+    const panel = renderToString(<TeamsPanel view={{ ...couple, teams: twoTeams, maxPlayersPerTeam: 5 }} onClose={() => {}} />);
+    expect(panel).toContain("COUPLES");
+    expect(panel).not.toContain("PLAYERS");
+  });
+
   test("no team board between players", () => {
     const html = renderToString(<OverlayStage {...stageView} player={null} teams={twoTeams} />);
     expect(html).not.toContain("data-team-board");
