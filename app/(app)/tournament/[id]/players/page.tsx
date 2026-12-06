@@ -24,7 +24,10 @@ import jsPDF from 'jspdf';
 import { loadPdfImage, mapWithConcurrency, pdfImageFormat } from '@/lib/pdfImages';
 import { pdfPlayerCards, type PdfPlayerCard } from '@/lib/playerPdfCards';
 import { pdfSafeText } from '@/lib/pdfText';
-import { drawContainedImage, drawSponsorGrid, fitTitleLines, loadPdfBranding, sponsorGridHeight, truncateToWidth } from '@/lib/pdfBranding';
+import { drawSponsorGrid, fitTitleLines, loadPdfBranding, sponsorGridHeight, truncateToWidth } from '@/lib/pdfBranding';
+import { drawPlayersPdfHeader } from '@/lib/playersPdfHeader';
+import { generateCaptainsPdf } from '@/lib/generateCaptainsPdf';
+import { captainPdfEntries } from '@/lib/captainPdfEntries';
 
 const PDF_IMAGE_CONCURRENCY = 6;
 const PDF_SPONSOR_LAYOUT = { tileW: 34, tileH: 20, gap: 4 };
@@ -109,6 +112,31 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
   const hasCaptains = captainPlayerIds.size > 0;
+  // Teams with a captain, chosen from the players or typed in by hand.
+  const teamCaptainCount = (teams ?? []).filter(t => t.captainPlayerId || t.captainName?.trim()).length;
+  const hasDownloadChoices = hasCaptains || teamCaptainCount > 0;
+
+  // Captains only: one card per team with its captain and team details.
+  const handleDownloadCaptains = useCallback(async () => {
+    const entries = captainPdfEntries(teams ?? [], allPlayers ?? [], { couple: isCoupleFormat(tournament?.settings.format) });
+    if (entries.length === 0) {
+      toast.error('No team has a captain yet');
+      return;
+    }
+    setIsGeneratingPDF(true);
+    toast.info('Generating captains PDF...');
+    try {
+      const { missingImages } = await generateCaptainsPdf({ tournament: tournament ?? {}, entries });
+      toast.success(`Downloaded ${entries.length} captain${entries.length === 1 ? '' : 's'} as PDF`);
+      if (missingImages > 0) {
+        toast.warning(`${missingImages} photo${missingImages === 1 ? '' : 's'} or logo${missingImages === 1 ? '' : 's'} could not be loaded. Check that their links are public.`);
+      }
+    } catch {
+      toast.error('Failed to generate PDF');
+    } finally {
+      setIsGeneratingPDF(false);
+    }
+  }, [teams, allPlayers, tournament]);
 
   const handleDownloadAllPlayers = useCallback(async (includeCaptains: boolean = true) => {
     if (!allPlayers || allPlayers.length === 0) {
@@ -211,106 +239,9 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       const missingPhotos = cards.filter(c => c.photoUrl && !imageCache[c.key]).length;
 
 
-      // Helper to draw tournament header
-      const drawHeader = (page: number, totalPages: number) => {
-        // Page background: white, so the sheet prints clearly.
-        pdf.setFillColor(255, 255, 255);
-        pdf.rect(0, 0, pageWidth, pageHeight, 'F');
-
-        // Header accent bar
-        pdf.setFillColor(59, 130, 246); // blue-500
-        pdf.rect(0, 0, pageWidth, 3, 'F');
-        // Bid11Pro Text (simulating gradient with orange to yellow)
-        pdf.setFontSize(14);
-        pdf.setFont("helvetica", "bold");
-        pdf.setTextColor(249, 115, 22); // orange-500
-        pdf.text("Bid11", margin + 20, 15);
-        const nextX = margin + 20 + pdf.getTextWidth("Bid11");
-        pdf.setTextColor(234, 179, 8); // yellow-500
-        pdf.text("Pro", nextX, 15);
-
-        // Subtitle
-        pdf.setFontSize(5);
-        pdf.setFont("helvetica", "normal");
-        pdf.setTextColor(100, 116, 139); // slate-500
-        pdf.text("Cricket Auction Platform", margin + 20, 17.5);
-
-        // Center Tournament Logo and Name
-        const logoSize = 18;
-        const orgSize = 20;
-        if (tournament?.name) {
-          // Keep the title clear of the Bid11Pro brand (left) and the
-          // organisation logo / page number (right), centred on the page.
-          pdf.setFontSize(14);
-          pdf.setFont('helvetica', 'bold');
-          const brandRight = margin + 20 + pdf.getTextWidth('Bid11Pro');
-          pdf.setFontSize(7);
-          pdf.setFont('helvetica', 'normal');
-          const rightReserved = margin + (branding.organizationLogo ? orgSize : pdf.getTextWidth(`Page ${totalPages} / ${totalPages}`) + 2);
-          const side = Math.max(brandRight, rightReserved) + 3;
-          const maxTitleWidth = pageWidth - 2 * side - (tournamentLogoBase64 ? logoSize + 4 : 0);
-
-          pdf.setFont('helvetica', 'bold');
-          const title = fitTitleLines(pdfSafeText(tournament.name).toUpperCase(), maxTitleWidth, (t, size) => {
-            pdf.setFontSize(size);
-            return pdf.getTextWidth(t);
-          }, { maxSize: 20, minSize: 10 });
-          pdf.setFontSize(title.fontSize);
-          const titleWidth = Math.max(...title.lines.map(l => pdf.getTextWidth(l)));
-          let contentWidth = titleWidth;
-          if (tournamentLogoBase64) {
-            contentWidth += logoSize + 4;
-          }
-
-          let startX = (pageWidth - contentWidth) / 2;
-
-          if (tournamentLogoBase64) {
-            try {
-              const logoFormat = pdfImageFormat(tournamentLogoBase64) ?? 'JPEG';
-              pdf.addImage(tournamentLogoBase64, logoFormat, startX, 6, logoSize, logoSize);
-              startX += logoSize + 4;
-            } catch {
-              // Logo failed to load — continue without it
-            }
-          }
-
-          pdf.setTextColor(15, 23, 42); // slate-900
-          if (title.lines.length === 1) {
-            pdf.text(title.lines[0], startX + titleWidth / 2, 19, { align: 'center' });
-          } else {
-            // Two lines, centred on the logo's middle (y = 15).
-            const ptToMm = 0.3528;
-            const lineH = title.fontSize * ptToMm * 1.2;
-            const capH = title.fontSize * ptToMm * 0.72;
-            const firstBaseline = 15 - lineH / 2 + capH / 2;
-            title.lines.forEach((line, i) => {
-              pdf.text(line, startX + titleWidth / 2, firstBaseline + i * lineH, { align: 'center' });
-            });
-          }
-        } else if (tournamentLogoBase64) {
-          try {
-            const logoFormat = pdfImageFormat(tournamentLogoBase64) ?? 'JPEG';
-            pdf.addImage(tournamentLogoBase64, logoFormat, (pageWidth - logoSize) / 2, 6, logoSize, logoSize);
-          } catch {
-            // Logo failed to load — continue without it
-          }
-        }
-
-        // Organisation logo (right side of header, on a white tile)
-        if (branding.organizationLogo) {
-          const tileX = pageWidth - margin - orgSize;
-          pdf.setFillColor(255, 255, 255);
-          pdf.setDrawColor(226, 232, 240); // slate-200
-          pdf.setLineWidth(0.3);
-          pdf.roundedRect(tileX, 5, orgSize, orgSize, 1.5, 1.5, 'FD');
-          drawContainedImage(pdf, branding.organizationLogo, tileX + 1.5, 6.5, orgSize - 3, orgSize - 3);
-        }
-
-        // Page number (right side of header, under the organisation logo when there is one)
-        pdf.setFontSize(7);
-        pdf.setTextColor(100, 116, 139);
-        pdf.text(`Page ${page + 1} / ${totalPages}`, pageWidth - margin - 2, branding.organizationLogo ? 29.5 : 12, { align: 'right' });
-      };
+      // Page header (lib/playersPdfHeader.ts)
+      const header = { margin, tournamentName: tournament?.name, tournamentLogo: tournamentLogoBase64, organizationLogo: branding.organizationLogo };
+      const drawHeader = (page: number, totalPages: number) => drawPlayersPdfHeader(pdf, header, page, totalPages);
 
       // Helper to draw a player card
       const drawPlayerCard = (player: PdfPlayerCard, x: number, y: number) => {
@@ -423,13 +354,20 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
           pdf.text(roleDisplayText, textX + 2, roleBadgeY + 3);
         }
 
-        // Player Batting/Bowling Hand, and the rank in couple tournaments
-        // (a couple's is both members' added up: lib/playerPdfCards.ts)
+        // Player Batting/Bowling Hand
         pdf.setFontSize(6);
         pdf.setFont('helvetica', 'normal');
         pdf.setTextColor(51, 65, 85); // slate-700
-        const handLine = [player.battingBowlingHand, player.rankText].filter(Boolean).join('  |  ');
-        pdf.text(fitLine(handLine), textX, y + 18.5 + linesOffset);
+        pdf.text(fitLine(player.battingBowlingHand), textX, y + 18.5 + linesOffset);
+
+        // Couple tournaments: each member's rank and the couple's total, on a
+        // line of its own (lib/playerPdfCards.ts), clear of the MERGED tag.
+        if (player.rankText) {
+          pdf.setFont('helvetica', 'bold');
+          pdf.setTextColor(180, 83, 9); // amber-700
+          const rankWidth = textMaxWidth - (player.merged ? 13 : 0);
+          pdf.text(truncateToWidth(player.rankText, rankWidth, t => pdf.getTextWidth(t)), textX, y + 21.5 + linesOffset);
+        }
 
         // Merged couple: both cards carry the couple's number and this tag.
         if (player.merged) {
@@ -540,8 +478,8 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
                     <Button
                       variant="outline"
                       onClick={() => {
-                        // No captains selected — nothing to choose, download directly.
-                        if (!hasCaptains) {
+                        // No captains — nothing to choose, download directly.
+                        if (!hasDownloadChoices) {
                           handleDownloadAllPlayers(true);
                         } else {
                           setShowDownloadMenu(prev => !prev);
@@ -563,7 +501,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
                       )}
                     </Button>
 
-                    {showDownloadMenu && hasCaptains && !isGeneratingPDF && (
+                    {showDownloadMenu && hasDownloadChoices && !isGeneratingPDF && (
                       <>
                         {/* Click-away overlay */}
                         <button
@@ -581,19 +519,38 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
                             className="w-full flex items-center gap-2 px-4 py-3 text-sm text-slate-200 hover:bg-slate-800 transition text-left"
                           >
                             <Download className="w-4 h-4 text-green-400 shrink-0" />
-                            With Captains
+                            {hasCaptains ? 'With Captains' : 'All Players'}
                           </button>
-                          <div className="h-px bg-slate-700" />
-                          <button
-                            onClick={() => {
-                              setShowDownloadMenu(false);
-                              handleDownloadAllPlayers(false);
-                            }}
-                            className="w-full flex items-center gap-2 px-4 py-3 text-sm text-slate-200 hover:bg-slate-800 transition text-left"
-                          >
-                            <Download className="w-4 h-4 text-green-400 shrink-0" />
-                            Without Captains
-                          </button>
+                          {hasCaptains && (
+                            <>
+                              <div className="h-px bg-slate-700" />
+                              <button
+                                onClick={() => {
+                                  setShowDownloadMenu(false);
+                                  handleDownloadAllPlayers(false);
+                                }}
+                                className="w-full flex items-center gap-2 px-4 py-3 text-sm text-slate-200 hover:bg-slate-800 transition text-left"
+                              >
+                                <Download className="w-4 h-4 text-green-400 shrink-0" />
+                                Without Captains
+                              </button>
+                            </>
+                          )}
+                          {teamCaptainCount > 0 && (
+                            <>
+                              <div className="h-px bg-slate-700" />
+                              <button
+                                onClick={() => {
+                                  setShowDownloadMenu(false);
+                                  handleDownloadCaptains();
+                                }}
+                                className="w-full flex items-center gap-2 px-4 py-3 text-sm text-slate-200 hover:bg-slate-800 transition text-left"
+                              >
+                                <Download className="w-4 h-4 text-yellow-400 shrink-0" />
+                                Captains Only (with teams)
+                              </button>
+                            </>
+                          )}
                         </div>
                       </>
                     )}
