@@ -91,15 +91,20 @@ describe("pdfPlayerCards — couple tournaments (2 per row)", () => {
     expect(names(cells)).toEqual(["Couple a", null, "X", "Y"]);
   });
 
-  test("cards say the couple's combined rank; merged cards also give each player's own", () => {
+  test("cards give each member's own rank and the couple's combined rank", () => {
     const cells = pdfPlayerCards([couple("a", 1, [8, 8.5]), merged("m", 2), solo("s", "Meera", { playerNumber: 3, ranking: 9.5 })], 2, { couple: true });
     const byName = Object.fromEntries(cells.filter((c) => c !== null).map((c) => [c.name, c.rankText]));
     expect(byName).toEqual({
-      "Couple a": "Couple rank 16.5",
+      "Couple a": "Male 8 + Female 8.5 = Couple rank 16.5",
       Ravi: "Rank 8  |  Couple rank 17",
       Arjun: "Rank 9  |  Couple rank 17",
       Meera: "Rank 9.5",
     });
+  });
+
+  test("a registered couple missing a member's rank still shows the rank it has", () => {
+    const cells = pdfPlayerCards([solo("a", "Couple a", { playerNumber: 1, ranking: 9, partner: { role: ["Bowler"], battingBowlingHand: "Right-handed" } })], 2, { couple: true });
+    expect(cells[0]?.rankText).toBe("Male 9");
   });
 
   test("standard tournaments keep their order and show no rank", () => {
