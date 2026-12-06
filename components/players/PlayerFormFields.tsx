@@ -174,6 +174,15 @@ export function PlayerFormFields({
                     {RANKING_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
                   </NativeSelect>
                 </Field>
+                {values.partner && (
+                  // Both members' rankings added up; change it by changing either ranking.
+                  <div>
+                    <span className="text-sm font-medium text-slate-300">Couple rank</span>
+                    <p className="mt-1.5 flex h-10 items-center rounded-md border border-slate-700 bg-slate-900/40 px-3 text-sm font-semibold text-amber-200" aria-live="polite">
+                      {values.ranking && values.partner.ranking ? Number(values.ranking) + Number(values.partner.ranking) : '—'}
+                    </p>
+                  </div>
+                )}
                 {!values.partner && (
                   <Field label="Gender *" htmlFor="gender">
                     <NativeSelect id="gender" required value={values.gender ?? ''} onChange={(e) => onChange({ gender: e.target.value as PlayerFormValues['gender'] })} className={inputCls}>

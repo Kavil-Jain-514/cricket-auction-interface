@@ -1,4 +1,5 @@
 import { coupleMemberGenders, coupleMemberNames, coupleTypeLabel } from '@/lib/couple';
+import { coupleRank } from '@/convex/coupleEntries';
 import { cn } from '@/lib/utils';
 
 interface Member {
@@ -62,6 +63,8 @@ export function CoupleDetails({ player, compact = false, showPhones = false, cla
         { key: 'first', label: genders.first, className: 'text-sky-300', parts: memberParts(player, compact, showPhones) },
         { key: 'second', label: genders.second, className: 'text-pink-300', parts: memberParts(partner, compact, showPhones) },
       ];
+  // Both members' ranks added up (never stored: edit a member's rank).
+  const rank = coupleRank(player);
   return (
     <dl className={cn(compact ? 'space-y-0.5 text-xs' : 'space-y-1 text-sm', className)}>
       {rows.map((row) => (
@@ -70,6 +73,12 @@ export function CoupleDetails({ player, compact = false, showPhones = false, cla
           <dd className="min-w-0 truncate text-slate-300">{row.parts.join(' · ') || '—'}</dd>
         </div>
       ))}
+      {rank !== undefined && (
+        <div className="flex min-w-0 items-center gap-1.5">
+          <dt className="shrink-0 font-semibold text-amber-300">Couple rank</dt>
+          <dd className="font-bold text-amber-200">{rank}</dd>
+        </div>
+      )}
     </dl>
   );
 }

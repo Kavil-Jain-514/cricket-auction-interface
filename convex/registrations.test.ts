@@ -1017,10 +1017,10 @@ describe("couple tournaments", () => {
       [{ partner: partner({ phoneNumber: "123" }) }, /Female: Phone number must be 10 digits/],
       [{ partner: partner({ age: 2 }) }, /Female: Age/],
       [{ partner: partner({ jerseyNumber: 100 }) }, /Female: Jersey number/],
-      [{ partner: partner({ ranking: 6 }) }, /Female: Ranking must be 7, 8, 9 or 10/],
-      [{ partner: partner({ ranking: 11 }) }, /Female: Ranking must be 7, 8, 9 or 10/],
-      [{ partner: partner({ ranking: 7.5 }) }, /Female: Ranking must be 7, 8, 9 or 10/],
-      [{ ranking: 1 }, /Ranking must be 7, 8, 9 or 10/],
+      [{ partner: partner({ ranking: 6 }) }, /Female: Ranking must be 7, 7.5, 8, 8.5, 9, 9.5 or 10/],
+      [{ partner: partner({ ranking: 11 }) }, /Female: Ranking must be 7, 7.5, 8, 8.5, 9, 9.5 or 10/],
+      [{ partner: partner({ ranking: 7.25 }) }, /Female: Ranking must be 7, 7.5, 8, 8.5, 9, 9.5 or 10/],
+      [{ ranking: 1 }, /Ranking must be 7, 7.5, 8, 8.5, 9, 9.5 or 10/],
     ] as const) {
       await expect(t.mutation(api.registrations.submit, { tournamentId, ...couple(bad) })).rejects.toThrow(error);
     }

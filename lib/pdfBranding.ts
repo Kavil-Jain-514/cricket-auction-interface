@@ -160,11 +160,13 @@ export function fitTitleLines(
     if (lines.every((l) => measure(l, size) <= maxWidth)) return { lines, fontSize: size };
   }
 
-  const cut = (line: string) => {
-    if (measure(line, minSize) <= maxWidth) return line;
-    let s = line;
-    while (s.length > 0 && measure(`${s.trimEnd()}...`, minSize) > maxWidth) s = s.slice(0, -1);
-    return `${s.trimEnd()}...`;
-  };
-  return { lines: bestSplit(minSize).map(cut), fontSize: minSize };
+  return { lines: bestSplit(minSize).map((line) => truncateToWidth(line, maxWidth, (t) => measure(t, minSize))), fontSize: minSize };
+}
+
+/** `text` cut to fit `maxWidth`, ending in "..." when cut. `measure` is the width at the current font. */
+export function truncateToWidth(text: string, maxWidth: number, measure: (text: string) => number): string {
+  if (measure(text) <= maxWidth) return text;
+  let s = text;
+  while (s.length > 0 && measure(`${s.trimEnd()}...`) > maxWidth) s = s.slice(0, -1);
+  return `${s.trimEnd()}...`;
 }
