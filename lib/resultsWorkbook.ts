@@ -18,7 +18,9 @@ export interface ResultsExportData {
     name: string;
     purseSpent: number;
     purseRemaining: number;
-    /** Admin penalties / top-ups; the team's purse is basePurse + this. */
+    /** Couple tournaments: the team's own purse in place of basePurse. */
+    purse?: number;
+    /** Admin penalties / top-ups; the team's purse is (purse ?? basePurse) + this. */
     purseAdjustment?: number;
     captainPlayerId?: string;
   }>;

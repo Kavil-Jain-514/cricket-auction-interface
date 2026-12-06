@@ -11,6 +11,7 @@ import { Navbar } from '@/components/layout/Navbar';
 import { TeamCard } from '@/components/teams/TeamCard';
 import { TeamForm } from '@/components/teams/TeamForm';
 import { TeamRequestsPanel } from '@/components/teams/TeamRequestsPanel';
+import { TeamPursesPanel } from '@/components/teams/TeamPursesPanel';
 import { InviteTeamOwnersModal } from '@/components/teams/InviteTeamOwnersModal';
 import { useTournamentRole } from '@/hooks/useTournamentRole';
 
@@ -29,6 +30,8 @@ export default function TeamsPage({ params }: { params: Promise<{ id: string }> 
   const isAuctionLive = auctionRooms === undefined
     ? undefined
     : auctionRooms.some((room) => room.status === "live");
+  // Team purses are locked while a room is live or paused (teams:setTeamPurses).
+  const isAuctionRunning = auctionRooms?.some((room) => room.status === "live" || room.status === "paused") ?? true;
 
   return (
     <div className="min-h-screen bg-linear-to-br from-slate-950 via-slate-900 to-slate-950 text-white">
@@ -74,6 +77,15 @@ export default function TeamsPage({ params }: { params: Promise<{ id: string }> 
         </div>
 
         {canManage && <TeamRequestsPanel tournamentId={tournamentId} />}
+
+        {canManage && tournament?.settings.format === 'couple' && teams && teams.length > 0 && (
+          <TeamPursesPanel
+            tournamentId={tournamentId}
+            basePurse={tournament.settings.basePurse}
+            teams={teams}
+            locked={isAuctionRunning}
+          />
+        )}
 
         {/* Teams Grid */}
         {!teams ? (

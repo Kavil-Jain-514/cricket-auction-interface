@@ -159,6 +159,7 @@ export const getResultsExport = query({
         name: t.name,
         purseSpent: t.purseSpent,
         purseRemaining: t.purseRemaining,
+        purse: t.purse,
         purseAdjustment: t.purseAdjustment,
         captainPlayerId: t.captainPlayerId,
       })),

@@ -208,6 +208,8 @@ const MUTATIONS: Record<string, (as: Caller, fx: Fx) => Promise<unknown>> = {
     as.mutation(api.teams.create, { tournamentId: fx.tA, name: "Intruders", ownerName: "B", colorPrimary: "#000000", colorSecondary: "#ffffff" }),
   "teams:update": (as, fx) => as.mutation(api.teams.update, { id: fx.teamA1, name: "Taken" }),
   "teams:deleteTeam": (as, fx) => as.mutation(api.teams.deleteTeam, { id: fx.teamA2 }),
+  "teams:setTeamPurses": (as, fx) =>
+    as.mutation(api.teams.setTeamPurses, { tournamentId: fx.tA, purses: [{ teamId: fx.teamA1, purse: 2_000_000 }] }),
   "tournaments:update": (as, fx) => as.mutation(api.tournaments.update, { id: fx.tA, name: "Hijacked" }),
   "tournaments:setRegistrationFee": (as, fx) => as.mutation(api.tournaments.setRegistrationFee, { tournamentId: fx.tA, fee: 0 }),
   "tournaments:setOneRegistrationPerDevice": (as, fx) =>
@@ -306,6 +308,7 @@ describe("auctioneer role", () => {
     "tournaments:update",
     "tournaments:deleteTournament",
     "teams:create",
+    "teams:setTeamPurses",
     "players:create",
     "players:mergeCouple",
     "players:splitCouple",

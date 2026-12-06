@@ -240,6 +240,7 @@ async function applySnapshot(
       purseRemaining: row.purseRemaining,
       purseSpent: row.purseSpent,
       purseAdjustment: row.purseAdjustment,
+      purse: row.purse,
       updatedAt: now,
     });
   }

@@ -1,7 +1,7 @@
 // convex/money.ts - Rebuilding team purses from the source of truth.
 // The invariants (CLAUDE.md): for every team,
 //   purseSpent == sum(soldPrice of its sold players)
-//   purseRemaining + purseSpent == settings.basePurse + purseAdjustment
+//   purseRemaining + purseSpent == (purse ?? settings.basePurse) + purseAdjustment
 // recomputeTeamPurses derives both stored figures from the players, so any
 // path that rewrites player state in bulk (snapshot restore, ending a
 // rehearsal) can finish with purses that are correct by construction.
@@ -12,7 +12,7 @@ import { teamPurseTotal } from "./bidRules";
 /** A team's purse as its sold players and adjustment say it should be. */
 export function purseFromSales(
   basePurse: number,
-  team: { purseAdjustment?: number },
+  team: { purse?: number; purseAdjustment?: number },
   soldPrices: number[],
 ): { purseSpent: number; purseRemaining: number } {
   const purseSpent = soldPrices.reduce((sum, price) => sum + price, 0);
