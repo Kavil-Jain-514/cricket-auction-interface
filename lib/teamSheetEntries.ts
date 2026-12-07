@@ -1,0 +1,137 @@
+// lib/teamSheetEntries.ts
+// Entries for the team sheet PDF (lib/generateTeamSheetPdf.ts): every player
+// on the team, captain included, with photo, mobile, age, T-shirt size and
+// jersey number. In couple tournaments:
+// - a couple that registered together is one entry with the couple photo and
+//   each member's details (labelled Male / Female, as they registered);
+// - a couple merged from two solo players (players:mergeCouple, its partner
+//   has a name) is one entry with two people, each with their own photo.
+import { coupleMemberGenders, coupleMemberNames } from "@/lib/couple";
+
+/** The player fields the sheet reads (players:listByTournament; phones for staff only). */
+export interface SheetSourcePlayer {
+  _id: string;
+  name: string;
+  photoUrl?: string;
+  age?: number;
+  phoneNumber?: string;
+  tshirtSize?: string;
+  jerseyNumber?: number;
+  soldPrice?: number;
+  teamId?: string;
+  gender?: "male" | "female";
+  partner?: {
+    name?: string;
+    photoUrl?: string;
+    gender?: "male" | "female";
+    age?: number;
+    phoneNumber?: string;
+    tshirtSize?: string;
+    jerseyNumber?: number;
+  };
+  /** The kept player's own name, when a merged couple was renamed (staff view). */
+  mergedFrom?: { name: string };
+}
+
+/** The team's captain fields (a teams doc). */
+export interface SheetSourceTeam {
+  _id: string;
+  captainPlayerId?: string;
+  captainName?: string;
+  captainPhotoUrl?: string;
+  captainAge?: number;
+}
+
+export interface SheetPerson {
+  /** Present on a person with a photo box; unique, the image cache key. */
+  photoKey?: string;
+  photoUrl?: string;
+  /** The person's name, or a registered couple member's label ("Male"). */
+  name: string;
+  phoneNumber?: string;
+  age?: number;
+  tshirtSize?: string;
+  jerseyNumber?: number;
+}
+
+export interface TeamSheetEntry {
+  key: string;
+  /** single: one person. couple: registered together, one (couple) photo. merged: two photos. */
+  kind: "single" | "couple" | "merged";
+  /** The player row's name (a couple's names both). */
+  title: string;
+  isCaptain: boolean;
+  soldPrice?: number;
+  /** One, or a couple's two members. */
+  people: SheetPerson[];
+}
+
+function details(p: { age?: number; phoneNumber?: string; tshirtSize?: string; jerseyNumber?: number }) {
+  return { phoneNumber: p.phoneNumber, age: p.age, tshirtSize: p.tshirtSize, jerseyNumber: p.jerseyNumber };
+}
+
+function toEntry(p: SheetSourcePlayer, isCaptain: boolean, couple: boolean): TeamSheetEntry {
+  const base = { key: p._id, title: p.name, isCaptain, soldPrice: p.soldPrice };
+  const partner = couple ? p.partner : undefined;
+  if (!partner) {
+    return { ...base, kind: "single", people: [{ photoKey: p._id, photoUrl: p.photoUrl, name: p.name, ...details(p) }] };
+  }
+  if (partner.name !== undefined) {
+    const first = coupleMemberNames({ name: p.name, partner })?.first ?? p.mergedFrom?.name ?? p.name;
+    return {
+      ...base,
+      kind: "merged",
+      people: [
+        { photoKey: p._id, photoUrl: p.photoUrl, name: first, ...details(p) },
+        { photoKey: `${p._id}:partner`, photoUrl: partner.photoUrl, name: partner.name, ...details(partner) },
+      ],
+    };
+  }
+  const genders = coupleMemberGenders(p);
+  return {
+    ...base,
+    kind: "couple",
+    people: [
+      { photoKey: p._id, photoUrl: p.photoUrl, name: genders.first || "Player 1", ...details(p) },
+      { name: genders.second || "Player 2", ...details(partner) },
+    ],
+  };
+}
+
+/**
+ * The team's players and captain, captain first and then by sold price
+ * (highest first), as the squad PDF orders them. A captain picked from the
+ * players is added when not sold to the team; one entered by hand exists only
+ * as the team's captain* fields. `couple`: couple tournaments (see above).
+ */
+export function buildTeamSheetEntries(
+  team: SheetSourceTeam,
+  players: readonly SheetSourcePlayer[],
+  opts: { couple?: boolean } = {},
+): TeamSheetEntry[] {
+  const couple = opts.couple === true;
+  const entries = players
+    .filter((p) => p.teamId === team._id)
+    .map((p) => toEntry(p, p._id === team.captainPlayerId, couple));
+
+  if (!entries.some((e) => e.isCaptain)) {
+    const picked = team.captainPlayerId ? players.find((p) => p._id === team.captainPlayerId) : undefined;
+    const handName = team.captainName?.trim();
+    if (picked) {
+      entries.push(toEntry(picked, true, couple));
+    } else if (!team.captainPlayerId && handName) {
+      entries.push({
+        key: "captain",
+        kind: "single",
+        title: handName,
+        isCaptain: true,
+        people: [{ photoKey: "captain", photoUrl: team.captainPhotoUrl, name: handName, age: team.captainAge }],
+      });
+    }
+  }
+
+  return entries.sort((a, b) => {
+    if (a.isCaptain !== b.isCaptain) return a.isCaptain ? -1 : 1;
+    return (b.soldPrice ?? 0) - (a.soldPrice ?? 0);
+  });
+}
