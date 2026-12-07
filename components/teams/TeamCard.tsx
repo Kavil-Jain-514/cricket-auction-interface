@@ -108,12 +108,12 @@ export function TeamCard({ team, tournamentId, isAuctionLive }: TeamCardProps) {
       await generateTeamSheetPdf({
         name: team.name,
         ownerName: team.ownerName,
-        sponsorName: team.sponsorName,
         colorPrimary: team.colorPrimary,
         groupLabel: groupAssignment ? `Group ${groupAssignment.group} (${groupAssignment.slotLabel})` : undefined,
         entries: buildTeamSheetEntries(team, players, { couple }),
         couple,
         tournamentName: tournament?.name,
+        tournamentLogoUrl: tournament?.logoUrl,
         logoUrl: team.logoUrl,
         organizationLogoUrl: tournament?.organizationLogoUrl,
         sponsors: tournament?.sponsors,

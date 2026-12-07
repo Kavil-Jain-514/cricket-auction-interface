@@ -135,3 +135,38 @@ export function buildTeamSheetEntries(
     return (b.soldPrice ?? 0) - (a.soldPrice ?? 0);
   });
 }
+
+/** One card of the sheet's grid: a person (one cell) or a registered couple (the whole row). */
+export type TeamSheetCell =
+  | { entry: TeamSheetEntry; span: 1; person: SheetPerson; personIndex: number }
+  | { entry: TeamSheetEntry; span: "full" };
+
+/**
+ * The cards in rows of a `cols`-wide grid (2 or 3), in entry order. A solo
+ * player is one card; a merged couple's two cards always share a row (a row
+ * without room for both is closed first); a couple that registered together
+ * is one full-width card. A row closed early keeps its empty cells.
+ */
+export function teamSheetRows(entries: readonly TeamSheetEntry[], cols: number): TeamSheetCell[][] {
+  const rows: TeamSheetCell[][] = [];
+  let open: TeamSheetCell[] = [];
+  const closeOpen = () => {
+    if (open.length > 0) rows.push(open);
+    open = [];
+  };
+  const add = (cells: TeamSheetCell[]) => {
+    if (open.length + cells.length > cols) closeOpen();
+    open.push(...cells);
+    if (open.length === cols) closeOpen();
+  };
+  for (const entry of entries) {
+    if (entry.kind === "couple") {
+      closeOpen();
+      rows.push([{ entry, span: "full" }]);
+    } else {
+      add(entry.people.map((person, personIndex) => ({ entry, span: 1 as const, person, personIndex })));
+    }
+  }
+  closeOpen();
+  return rows;
+}
