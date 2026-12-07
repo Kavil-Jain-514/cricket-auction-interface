@@ -3,7 +3,7 @@
 import { Doc, Id } from '@/convex/_generated/dataModel';
 import { useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
-import { Users, Download } from 'lucide-react';
+import { Users, Download, IdCard } from 'lucide-react';
 import { useState } from 'react';
 import { formatCurrency, getErrorMessage } from '@/lib/utils';
 import { motion } from 'framer-motion';
@@ -16,6 +16,8 @@ import { toast } from 'sonner';
 import { TeamLogo } from '@/components/ui/team-logo';
 import { generateTeamPdf } from '@/lib/generateTeamPdf';
 import { buildTeamPdfPlayers } from '@/lib/teamPdfPlayers';
+import { generateTeamSheetPdf } from '@/lib/generateTeamSheetPdf';
+import { buildTeamSheetEntries } from '@/lib/teamSheetEntries';
 import { useTournamentRole } from '@/hooks/useTournamentRole';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 
@@ -91,6 +93,34 @@ export function TeamCard({ team, tournamentId, isAuctionLive }: TeamCardProps) {
       toast.success('PDF downloaded successfully');
     } catch (error) {
       toast.error(getErrorMessage(error, 'Failed to generate PDF'));
+    }
+  };
+
+  // Second download: photos beside name, mobile, age, T-shirt size and jersey number.
+  const handleDownloadSheet = async () => {
+    if (!players) {
+      toast.info('Players are still loading, try again in a moment');
+      return;
+    }
+    toast.info('Generating team sheet...');
+    try {
+      const couple = tournament?.settings.format === 'couple';
+      await generateTeamSheetPdf({
+        name: team.name,
+        ownerName: team.ownerName,
+        sponsorName: team.sponsorName,
+        colorPrimary: team.colorPrimary,
+        groupLabel: groupAssignment ? `Group ${groupAssignment.group} (${groupAssignment.slotLabel})` : undefined,
+        entries: buildTeamSheetEntries(team, players, { couple }),
+        couple,
+        tournamentName: tournament?.name,
+        logoUrl: team.logoUrl,
+        organizationLogoUrl: tournament?.organizationLogoUrl,
+        sponsors: tournament?.sponsors,
+      });
+      toast.success('Team sheet downloaded');
+    } catch (error) {
+      toast.error(getErrorMessage(error, 'Failed to generate the team sheet'));
     }
   };
 
@@ -222,9 +252,17 @@ export function TeamCard({ team, tournamentId, isAuctionLive }: TeamCardProps) {
                 onClick={(e) => { e.stopPropagation(); handleDownloadPdf(); }}
                 className="flex items-center justify-center rounded-lg p-2 text-slate-400 transition-colors hover:bg-green-500/15 hover:text-green-400 active:scale-95 touch-target"
                 aria-label="Download team PDF"
-                title="Download PDF"
+                title="Download squad PDF"
               >
                 <Download className="h-4 w-4" />
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); handleDownloadSheet(); }}
+                className="flex items-center justify-center rounded-lg p-2 text-slate-400 transition-colors hover:bg-green-500/15 hover:text-green-400 active:scale-95 touch-target"
+                aria-label="Download team sheet with photos"
+                title="Download team sheet (photos and contact details)"
+              >
+                <IdCard className="h-4 w-4" />
               </button>
               {canModify && (
                 <>

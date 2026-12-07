@@ -28,7 +28,7 @@ interface TeamData {
 const SPONSOR_LAYOUT = { tileW: 30, tileH: 18, gap: 4 };
 
 
-function hexToRgb(hex: string): { r: number; g: number; b: number } {
+export function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
   return result
     ? {
@@ -126,34 +126,30 @@ function drawBid11ProMark(doc: jsPDF, right: number, baseline: number): void {
   doc.setFont("helvetica", "normal");
 }
 
-/** Team text with emoji etc. the PDF font cannot draw removed (lib/pdfText.ts). */
-function pdfSafeTeam(team: TeamData): TeamData {
-  const optional = (text?: string) => (text === undefined ? undefined : pdfSafeText(text));
-  return {
-    ...team,
-    name: pdfSafeText(team.name),
-    ownerName: pdfSafeText(team.ownerName),
-    sponsorName: optional(team.sponsorName),
-    tournamentName: optional(team.tournamentName),
-    groupLabel: optional(team.groupLabel),
-    players: team.players.map((p) => ({
-      ...p,
-      name: pdfSafeText(p.name),
-      jerseyName: optional(p.jerseyName),
-      partner: p.partner && { ...p.partner, name: optional(p.partner.name) },
-    })),
-  };
+/** The team fields the header band reads (both team PDFs). */
+export interface TeamHeaderData {
+  name: string;
+  ownerName: string;
+  sponsorName?: string;
+  colorPrimary: string;
+  tournamentName?: string;
+  logoUrl?: string;
+  groupLabel?: string;
 }
 
-export async function generateTeamPdf(rawTeam: TeamData): Promise<void> {
-  const team = pdfSafeTeam(rawTeam);
-  const doc = new jsPDF();
+/**
+ * The 45-tall header band in the team's colour: team logo, name, owner and
+ * sponsor, tournament name, group badge and organisation logo. Text must
+ * already be PDF-safe (pdfSafeText).
+ */
+export async function drawTeamHeader(
+  doc: jsPDF,
+  team: TeamHeaderData,
+  branding: Awaited<ReturnType<typeof loadPdfBranding>>,
+): Promise<void> {
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 20;
-  let y = 20;
-
   const primaryColor = hexToRgb(team.colorPrimary);
-  const branding = await loadPdfBranding(team);
 
   // Header background
   doc.setFillColor(primaryColor.r, primaryColor.g, primaryColor.b);
@@ -225,6 +221,55 @@ export async function generateTeamPdf(rawTeam: TeamData): Promise<void> {
     doc.roundedRect(tileX, tileY, size, size, 2, 2, "F");
     drawContainedImage(doc, branding.organizationLogo, tileX + 1.5, tileY + 1.5, size - 3, size - 3);
   }
+}
+
+/** The footer rule, generation time and Bid11Pro mark, at `y`. */
+export function drawTeamFooter(doc: jsPDF, y: number): void {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 20;
+  doc.setDrawColor(200, 200, 200);
+  doc.line(margin, y, pageWidth - margin, y);
+
+  doc.setTextColor(150, 150, 150);
+  doc.setFontSize(8);
+  doc.text(
+    `Generated on ${new Date().toLocaleDateString()} at ${new Date().toLocaleTimeString()}`,
+    margin,
+    y + 8,
+  );
+  drawBid11ProMark(doc, pageWidth - margin, y + 8);
+}
+
+/** Team text with emoji etc. the PDF font cannot draw removed (lib/pdfText.ts). */
+function pdfSafeTeam(team: TeamData): TeamData {
+  const optional = (text?: string) => (text === undefined ? undefined : pdfSafeText(text));
+  return {
+    ...team,
+    name: pdfSafeText(team.name),
+    ownerName: pdfSafeText(team.ownerName),
+    sponsorName: optional(team.sponsorName),
+    tournamentName: optional(team.tournamentName),
+    groupLabel: optional(team.groupLabel),
+    players: team.players.map((p) => ({
+      ...p,
+      name: pdfSafeText(p.name),
+      jerseyName: optional(p.jerseyName),
+      partner: p.partner && { ...p.partner, name: optional(p.partner.name) },
+    })),
+  };
+}
+
+export async function generateTeamPdf(rawTeam: TeamData): Promise<void> {
+  const team = pdfSafeTeam(rawTeam);
+  const doc = new jsPDF();
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 20;
+  let y = 20;
+
+  const primaryColor = hexToRgb(team.colorPrimary);
+  const branding = await loadPdfBranding(team);
+
+  await drawTeamHeader(doc, team, branding);
 
   y = 55;
 
@@ -400,17 +445,7 @@ export async function generateTeamPdf(rawTeam: TeamData): Promise<void> {
     y = 20;
   }
 
-  doc.setDrawColor(200, 200, 200);
-  doc.line(margin, y, pageWidth - margin, y);
-
-  doc.setTextColor(150, 150, 150);
-  doc.setFontSize(8);
-  doc.text(
-    `Generated on ${new Date().toLocaleDateString()} at ${new Date().toLocaleTimeString()}`,
-    margin,
-    y + 8,
-  );
-  drawBid11ProMark(doc, pageWidth - margin, y + 8);
+  drawTeamFooter(doc, y);
 
   // Save the PDF
   const fileName = `${team.name.replace(/\s+/g, "_")}_Squad.pdf`;
