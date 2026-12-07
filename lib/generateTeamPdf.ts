@@ -81,7 +81,7 @@ function drawTableHeader(doc: jsPDF, margin: number, y: number, couple = false):
  * and "Bid11Pro" with "11" in the signal colour, right-aligned to `right`
  * with the text baseline at `baseline`.
  */
-function drawBid11ProMark(doc: jsPDF, right: number, baseline: number): void {
+export function drawBid11ProMark(doc: jsPDF, right: number, baseline: number): void {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   const parts: Array<[string, [number, number, number]]> = [

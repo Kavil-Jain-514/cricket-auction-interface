@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buildTeamSheetEntries, type SheetSourcePlayer, type SheetSourceTeam } from "./teamSheetEntries";
+import { buildTeamSheetEntries, teamSheetRows, type SheetSourcePlayer, type SheetSourceTeam, type TeamSheetEntry } from "./teamSheetEntries";
 
 const team: SheetSourceTeam = { _id: "teamA" };
 
@@ -134,5 +134,32 @@ describe("buildTeamSheetEntries", () => {
       isCaptain: true,
       people: [{ photoKey: "captain", photoUrl: "https://img/msd.jpg", name: "MS Dhoni", age: 43 }],
     });
+  });
+});
+
+describe("teamSheetRows", () => {
+  const single = (key: string): TeamSheetEntry => ({ key, kind: "single", title: key, isCaptain: false, people: [{ name: key }] });
+  const pair = (key: string, kind: "couple" | "merged"): TeamSheetEntry => ({
+    key,
+    kind,
+    title: key,
+    isCaptain: false,
+    people: [{ name: `${key}1` }, { name: `${key}2` }],
+  });
+  const shape = (rows: ReturnType<typeof teamSheetRows>) =>
+    rows.map((row) => row.map((c) => (c.span === "full" ? `${c.entry.key}*` : `${c.entry.key}/${c.person.name}`)));
+
+  test("solo players two to a row", () => {
+    expect(shape(teamSheetRows([single("a"), single("b"), single("c")], 2))).toEqual([["a/a", "b/b"], ["c/c"]]);
+  });
+
+  test("a merged couple's two cards share a row; a registered couple fills one", () => {
+    const rows = teamSheetRows([single("a"), pair("m", "merged"), single("b"), pair("c", "couple"), single("d")], 2);
+    expect(shape(rows)).toEqual([["a/a"], ["m/m1", "m/m2"], ["b/b"], ["c*"], ["d/d"]]);
+  });
+
+  test("three to a row: a merged couple joins a row with room for both cards", () => {
+    const rows = teamSheetRows([single("a"), pair("m", "merged"), single("b"), single("c"), pair("n", "merged"), single("d")], 3);
+    expect(shape(rows)).toEqual([["a/a", "m/m1", "m/m2"], ["b/b", "c/c"], ["n/n1", "n/n2", "d/d"]]);
   });
 });
