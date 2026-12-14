@@ -20,7 +20,7 @@
     "class-variance-authority": "^0.7.1",
     "cloudinary": "^2.9.0",
     "clsx": "^2.1.1",
-    "convex": "^1.31.6",
+    "convex": "^1.51.2",
     "framer-motion": "^12.29.0",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.562.0",
