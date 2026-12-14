@@ -2,7 +2,7 @@
 
 Bid11Pro (repo: cricket-auction-interface) is a live cricket player-auction app.
 
-Stack: Next.js 16 App Router (all pages are client components), React 19, Tailwind 4, Convex 1.42 backend
+Stack: Next.js 16 App Router (all pages are client components), React 19, Tailwind 4, Convex 1.51 backend
 (`convex/*.ts`), Clerk auth, Cloudinary images, Vitest + convex-test.
 
 ## Commands
@@ -98,3 +98,21 @@ npx tsc --noEmit  -> exit 0, no errors
 ```
 
 Nothing failed.
+
+<!-- BEGIN:convex-agent-rules -->
+
+## This is NOT the Convex you know
+
+<!-- prettier-ignore -->
+This version of Convex may differ from your training data: APIs, conventions and
+recommended components may all have changed. Before writing any Convex code,
+read `node_modules/convex/docs/what-to-use-when.md` first, then the relevant
+guide in `node_modules/convex/docs/`. They match the installed version.
+
+`node_modules/convex/docs/index.md` lists every page.
+
+`npx convex dev` adds this block back if it's removed, so commit it with your
+work.
+
+<!-- To turn this off, run npx convex ai-files disable. -->
+<!-- END:convex-agent-rules -->
