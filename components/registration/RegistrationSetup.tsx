@@ -17,13 +17,14 @@ const MAX_FEE = 100_000; // MAX_REGISTRATION_FEE in convex/validation.ts
 const feeText = (fee: number) => (fee > 0 ? formatRupees(fee) : 'free');
 
 type Tournament = Pick<Doc<"tournaments">, "_id" | "name" | "description" | "logoUrl" | "organizationLogoUrl" | "status"> & {
-  settings: Pick<Doc<"tournaments">["settings"], "registrationFee" | "coupleRegistrationFee" | "format" | "paymentQrUrl" | "oneRegistrationPerDevice">;
+  settings: Pick<Doc<"tournaments">["settings"], "registrationFee" | "coupleRegistrationFee" | "format" | "paymentQrUrl" | "qrPaymentOnly" | "oneRegistrationPerDevice">;
 };
 
 /**
  * Free or paid registration. Saving a paid fee needs a whole-rupee amount.
  * Couple tournaments set two fees: one for a couple entry, one for a solo
- * entry (either may be 0, not both).
+ * entry (either may be 0, not both). A paid fee can be taken by the UPI QR
+ * only, which removes "pay in person" from the form (needs a QR in Settings).
  */
 export function RegistrationFeeCard({ tournament }: { tournament: Tournament }) {
   const setFee = useMutation(api.tournaments.setRegistrationFee);
@@ -35,13 +36,17 @@ export function RegistrationFeeCard({ tournament }: { tournament: Tournament }) 
   const [paid, setPaid] = useState(savedPaid);
   const [amount, setAmount] = useState<number | undefined>(savedPaid ? savedFee : undefined);
   const [coupleAmount, setCoupleAmount] = useState<number | undefined>(savedPaid ? savedCoupleFee : undefined);
+  const hasQr = !!tournament.settings.paymentQrUrl;
+  const savedQrOnly = savedPaid && hasQr && tournament.settings.qrPaymentOnly === true;
+  const [qrOnly, setQrOnly] = useState(savedQrOnly);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const locked = tournament.status === 'completed';
 
   const draftFee = paid ? amount : 0;
   const draftCoupleFee = paid ? coupleAmount : 0;
-  const dirty = draftFee !== savedFee || (couple && draftCoupleFee !== savedCoupleFee);
+  const draftQrOnly = paid && hasQr && qrOnly;
+  const dirty = draftFee !== savedFee || (couple && draftCoupleFee !== savedCoupleFee) || draftQrOnly !== savedQrOnly;
 
   const save = async () => {
     const amounts = couple ? [amount, coupleAmount] : [amount];
@@ -62,13 +67,13 @@ export function RegistrationFeeCard({ tournament }: { tournament: Tournament }) 
     try {
       const fee = paid ? amount! : 0;
       const coupleFee = paid ? coupleAmount! : 0;
-      await setFee({ tournamentId: tournament._id, fee, ...(couple ? { coupleFee } : {}) });
+      await setFee({ tournamentId: tournament._id, fee, ...(couple ? { coupleFee } : {}), qrOnly: draftQrOnly });
       toast.success(
         !paid
           ? 'Registration is now free'
-          : couple
-            ? `Fees set: couple ${feeText(coupleFee)}, solo ${feeText(fee)}`
-            : `Registration fee set to ${formatRupees(fee)}`,
+          : (couple
+              ? `Fees set: couple ${feeText(coupleFee)}, solo ${feeText(fee)}`
+              : `Registration fee set to ${formatRupees(fee)}`) + (draftQrOnly ? ', paid by QR only' : ''),
       );
     } catch (err) {
       setError(getErrorMessage(err, 'Could not save the fee'));
@@ -147,8 +152,36 @@ export function RegistrationFeeCard({ tournament }: { tournament: Tournament }) 
           </div>
           {couple && <p className="text-xs text-slate-500">A couple registers together and pays once. Enter 0 to make one of them free.</p>}
           <p id="fee-hint" className="text-xs text-slate-500">
-            {tournament.settings.paymentQrUrl ? 'Your UPI QR is shown on the form.' : 'Add a UPI QR in Settings to let players pay by scanning it.'}
+            {hasQr ? 'Your UPI QR is shown on the form.' : 'Add a UPI QR in Settings to let players pay by scanning it.'}
           </p>
+          <div className="flex items-start justify-between gap-4 pt-2">
+            <div>
+              <p id="qr-only-title" className="text-sm font-medium text-slate-200">Pay by QR only</p>
+              <p id="qr-only-hint" className="text-xs text-slate-500">
+                {hasQr
+                  ? 'Removes the “pay in person” option. Players must scan your UPI QR and upload the payment screenshot.'
+                  : 'Add a UPI QR in Settings first.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={draftQrOnly}
+              aria-labelledby="qr-only-title"
+              aria-describedby="qr-only-hint"
+              disabled={locked || !hasQr}
+              onClick={() => {
+                setQrOnly(!draftQrOnly);
+                setError(null);
+              }}
+              className={cn(
+                'relative mt-1 inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-50',
+                draftQrOnly ? 'bg-blue-600' : 'bg-slate-700',
+              )}
+            >
+              <span className={cn('inline-block h-5 w-5 rounded-full bg-white transition-transform', draftQrOnly ? 'translate-x-6' : 'translate-x-1')} />
+            </button>
+          </div>
         </div>
       )}
       {error && <p id="fee-error" role="alert" className="text-sm text-red-400">{error}</p>}
@@ -161,7 +194,7 @@ export function RegistrationFeeCard({ tournament }: { tournament: Tournament }) 
             ? 'Completed tournaments can’t change.'
             : dirty
               ? 'Not saved yet'
-              : `Saved: ${!savedPaid ? 'Free' : couple ? `couple ${feeText(savedCoupleFee)}, solo ${feeText(savedFee)}` : formatRupees(savedFee)}`}
+              : `Saved: ${!savedPaid ? 'Free' : couple ? `couple ${feeText(savedCoupleFee)}, solo ${feeText(savedFee)}` : formatRupees(savedFee)}${savedQrOnly ? ', QR only' : ''}`}
         </span>
       </div>
     </section>

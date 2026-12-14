@@ -21,7 +21,7 @@ import { getDeviceId } from '@/lib/deviceId';
 import { afterSubmitFailure, personKey } from '@/lib/registrationSubmit';
 import { formatRupees } from '@/convex/bidRules';
 import { DEFAULT_REQUIRED_FIELDS, missingPartnerField, missingRequiredField, validateAnswers, type StandardField } from '@/convex/registrationForm';
-import { RANKING_OPTIONS } from '@/convex/validation';
+import { RANKING_OPTIONS, togglePlayingStyle } from '@/convex/validation';
 import { CoupleMemberFields, EMPTY_MEMBER, memberToEntry, type MemberValues } from '@/components/registration/CoupleMemberFields';
 import { CustomQuestions, answersToSubmit, type AnswerMap } from '@/components/registration/CustomQuestions';
 import { SponsorBand } from '@/components/registration/SponsorBand';
@@ -305,6 +305,8 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
   // Older deployments return no categories or sponsors.
   const categories = info?.categories ?? [];
+  // Pay by the organiser's QR only: no "pay in person" option.
+  const qrOnly = info?.qrOnly === true;
   const required = info?.requiredFields ?? DEFAULT_REQUIRED_FIELDS;
   // Standard details the organiser removed from the form (the server drops them too).
   const hidden = info?.hiddenFields ?? [];
@@ -323,7 +325,7 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
   const shell = (children: React.ReactNode) => (
     <main className="min-h-screen bg-linear-to-br from-slate-950 via-slate-900 to-slate-950 text-white">
-      <div className="mx-auto max-w-2xl px-4 py-6 sm:py-10 space-y-5">
+      <div className="mx-auto max-w-2xl px-3 py-5 sm:px-4 sm:py-10 space-y-5">
         {/* Bid11Pro brand, top left; data-theme supplies the logo's colour tokens. */}
         <div data-theme="dark" className="flex">
           <Link href="/" aria-label="Bid11Pro home" className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500">
@@ -372,7 +374,11 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
             <h2 className="text-xl font-bold">You&apos;re registered</h2>
             <p className="text-sm text-slate-400">
               Your entry was saved on an earlier try, but this page lost the answer, so it can&apos;t take the fee here.{' '}
-              {done.needsPayment ? `Pay the ${fee} fee to the organiser in person (or ask them for the payment QR); they'll mark it received. ` : ''}
+              {done.needsPayment
+                ? qrOnly
+                  ? `Ask the organiser for their payment QR to pay the ${fee} fee; they'll mark it received. `
+                  : `Pay the ${fee} fee to the organiser in person (or ask them for the payment QR); they'll mark it received. `
+                : ''}
               The organiser will review your entry before the auction.
             </p>
           </>
@@ -394,9 +400,11 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
             <Button onClick={info.paymentQrUrl ? () => setStep('qr') : payOnline} disabled={paying} className="w-full h-11">
               {paying ? 'Opening…' : `Pay ${fee}`}
             </Button>
-            <Button variant="outline" onClick={payOffline} disabled={paying} className="w-full h-11 border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white">
-              Skip, I&apos;ll pay offline
-            </Button>
+            {!qrOnly && (
+              <Button variant="outline" onClick={payOffline} disabled={paying} className="w-full h-11 border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white">
+                Skip, I&apos;ll pay offline
+              </Button>
+            )}
           </>
         )}
 
@@ -414,9 +422,11 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
               {uploading === 'proof' ? 'Uploading…' : 'Upload payment screenshot'}
               <input type="file" accept={PHOTO_TYPES.join(',')} className="sr-only" disabled={uploading !== null} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void uploadProof(file); }} />
             </label>
-            <button type="button" onClick={payOffline} disabled={paying || uploading !== null} className="text-sm text-slate-400 underline-offset-2 hover:text-white hover:underline">
-              Skip, I&apos;ll pay offline
-            </button>
+            {!qrOnly && (
+              <button type="button" onClick={payOffline} disabled={paying || uploading !== null} className="text-sm text-slate-400 underline-offset-2 hover:text-white hover:underline">
+                Skip, I&apos;ll pay offline
+              </button>
+            )}
           </>
         )}
       </div>,
@@ -455,7 +465,7 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
   const memberHidden = { age: !asks('age'), role: !asks('role'), tshirtSize: !asks('tshirtSize'), jerseyNumber: !asks('jerseyNumber') };
 
   return shell(
-    <form onSubmit={handleSubmit} className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900 p-5">
+    <form onSubmit={handleSubmit} className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
       {info.onePerDevice && (
         <p className="rounded-lg bg-slate-800 px-3 py-2 text-sm text-slate-300">
           One registration per phone for this tournament. To register someone else, use their phone.
@@ -479,15 +489,16 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
       {entryFee > 0 && (
         <p className="rounded-lg bg-blue-500/10 px-3 py-2 text-sm text-blue-200">
-          {coupleFormat ? `${coupleEntry ? 'Couple' : 'Solo'} registration fee` : 'Registration fee'}: {formatRupees(entryFee)}, paid after you submit{info.paymentQrUrl ? ' by scanning the organiser’s QR' : ''} or in person.
+          {coupleFormat ? `${coupleEntry ? 'Couple' : 'Solo'} registration fee` : 'Registration fee'}: {formatRupees(entryFee)}, paid after you submit{info.paymentQrUrl ? ' by scanning the organiser’s QR' : ''}{qrOnly ? '' : ' or in person'}.
         </p>
       )}
 
       <section>
         <SectionHeading icon={coupleEntry ? Users : UserRound} title={coupleEntry ? 'The couple' : 'About you'} />
-        <div className={cn('grid gap-4', asks('photo') && 'grid-cols-[6.5rem_1fr] sm:grid-cols-[8rem_1fr]')}>
+        {/* Phones: the photo sits above the fields, so every field gets the full width. */}
+        <div className={cn('grid gap-4', asks('photo') && 'sm:grid-cols-[8rem_1fr]')}>
           {asks('photo') && (
-          <div>
+          <div className="mx-auto w-40 text-center sm:mx-0 sm:w-auto sm:text-left">
             <span className="text-sm font-medium text-slate-300">{label(coupleEntry ? 'Couple photo' : 'Photo', 'photo')}</span>
             <label className="mt-1.5 flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border-2 border-dashed border-slate-600 text-center text-xs text-slate-400 hover:border-blue-500">
               {photoUrl ? (
@@ -508,7 +519,7 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
             </Field>
             {!coupleEntry && (
               <>
-                <Field label="Phone Number (CricHeroes) *" htmlFor="reg-phone">
+                <Field label="Phone Number (CricHeroes) *" htmlFor="reg-phone" className="col-span-2 sm:col-span-1">
                   <Input id="reg-phone" required inputMode="tel" value={form.phoneNumber} onChange={(e) => patch({ phoneNumber: e.target.value })} placeholder="98765 43210" className={formInputCls} autoComplete="tel" />
                 </Field>
                 {asks('age') && (
@@ -556,7 +567,8 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
         {asks('role') && (
         <fieldset>
           <legend className="text-sm font-medium text-slate-300">{label('Role', 'role')}</legend>
-          <div className="mt-2 flex flex-wrap gap-2">
+          <p className="mt-0.5 text-xs text-slate-500">Bat and bowl? Pick All-Rounder, with Batter or Bowler for your stronger skill.</p>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             {PLAYER_ROLES.map((r) => {
               const on = form.role.includes(r);
               return (
@@ -564,9 +576,9 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
                   key={r}
                   type="button"
                   aria-pressed={on}
-                  onClick={() => patch({ role: on ? form.role.filter((x) => x !== r) : [...form.role, r] })}
+                  onClick={() => patch({ role: togglePlayingStyle(form.role, r) })}
                   className={cn(
-                    'inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition',
+                    'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition sm:justify-start',
                     on ? cn(getRoleBadgeBg(r), 'border-transparent text-white shadow-sm') : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700',
                   )}
                 >
@@ -583,7 +595,7 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
         <div>
           <Label className="text-slate-300">Batting / bowling hand</Label>
-          <div className="mt-2 grid max-w-sm grid-cols-2 gap-1 rounded-lg border border-slate-700 bg-slate-800/60 p-1">
+          <div className="mt-2 grid grid-cols-2 gap-1 rounded-lg border border-slate-700 bg-slate-800/60 p-1 sm:max-w-sm">
             {(['Right-handed', 'Left-handed'] as const).map((hand) => {
               const selected = hand === 'Left-handed' ? isLeft : !isLeft;
               return (
@@ -601,7 +613,7 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
         </div>
 
         {(asks('tshirtSize') || asks('jerseyNumber') || asks('jerseyName')) && (
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {asks('tshirtSize') && (
           <Field label={label('T-shirt size', 'tshirtSize')} htmlFor="reg-size">
             <NativeSelect id="reg-size" required={required.tshirtSize} value={form.tshirtSize} onChange={(e) => patch({ tshirtSize: e.target.value as typeof form.tshirtSize })} className={formInputCls}>
@@ -616,7 +628,7 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
           </Field>
           )}
           {asks('jerseyName') && (
-          <Field label={label('Name on jersey', 'jerseyName')} htmlFor="reg-jname">
+          <Field label={label('Name on jersey', 'jerseyName')} htmlFor="reg-jname" className="col-span-2 sm:col-span-1">
             <Input id="reg-jname" required={required.jerseyName} value={form.jerseyName} onChange={(e) => patch({ jerseyName: e.target.value })} className={cn(formInputCls, 'uppercase')} />
           </Field>
           )}

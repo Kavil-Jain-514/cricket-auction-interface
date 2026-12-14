@@ -14,7 +14,7 @@ import { consumeShardedRateLimit } from "./shardedRateLimit";
 import { logAdminAction, OWNER_ONLY, REVIEW_REGISTRATIONS, requireTournamentRole } from "./auth";
 import { syncTournamentAuctionCounts } from "./auctionCounts";
 import { insertValidatedPlayer } from "./players";
-import { normalizePhone, registrationFeeFor, validateEntryFormat, validatePlayerFields } from "./validation";
+import { normalizePhone, playingStyleError, qrPaymentOnly, registrationFeeFor, validateEntryFormat, validatePlayerFields } from "./validation";
 import { cloudinarySignature } from "./cloudinarySignature";
 import { cloudinaryPublicId, isOurUpload, ourCloudName } from "./uploads";
 import {
@@ -118,6 +118,8 @@ export const getPublicInfo = query({
       // Couple tournaments: what a couple entry pays (= fee elsewhere).
       coupleFee: registrationFeeFor(tournament.settings, true),
       paymentQrUrl: tournament.settings.paymentQrUrl,
+      // Pay by the QR only: no "pay in person" option.
+      qrOnly: qrPaymentOnly(tournament.settings),
       sponsors: tournament.sponsors ?? [],
       categories: [...(tournament.settings.categories ?? [])]
         .sort((a, b) => a.order - b.order)
@@ -314,6 +316,8 @@ export const submit = mutation({
     const { errors, phoneNumber } = validatePlayerFields(fields, tournament.settings.basePurse);
     if (errors.length > 0) throw new ConvexError(errors[0].message);
     if (!phoneNumber) throw new ConvexError("Phone number is required");
+    const styleError = playingStyleError(fields.role);
+    if (styleError) throw new ConvexError(styleError);
     const format = validateEntryFormat(tournament, { ...fields, partner: rawPartner });
     if (!format.ok) throw new ConvexError(format.error);
     const partner = format.partner;
@@ -531,6 +535,7 @@ export const submitPaymentProof = mutation({
 /**
  * The registrant will pay the organiser in person. The entry stays unpaid
  * until an owner marks the fee received (markPaid). Public, like submit.
+ * Refused when the organiser takes the fee by QR only (qrPaymentOnly).
  */
 export const chooseOfflinePayment = mutation({
   args: { registrationId: v.id("registrations") },
@@ -538,6 +543,10 @@ export const chooseOfflinePayment = mutation({
     const registration = await ctx.db.get(args.registrationId);
     if (!registration) throw new ConvexError("Registration not found");
     if (!owesFee(registration)) throw new ConvexError("Nothing to pay for this registration");
+    const tournament = await ctx.db.get(registration.tournamentId);
+    if (tournament && qrPaymentOnly(tournament.settings)) {
+      throw new ConvexError("This tournament takes the fee by its payment QR only. Scan it and upload the screenshot.");
+    }
     await ctx.db.patch(args.registrationId, { paymentMethod: "offline" });
     return { success: true };
   },

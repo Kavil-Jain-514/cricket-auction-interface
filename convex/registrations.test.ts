@@ -205,6 +205,79 @@ describe("QR and offline payment", () => {
   });
 });
 
+describe("QR-only payment (organiser setting)", () => {
+  const asOwner = (t: ReturnType<typeof convexTest>) => t.withIdentity(OWNER);
+  const stored = async (t: ReturnType<typeof convexTest>, tournamentId: Id<"tournaments">) =>
+    (await t.run((ctx) => ctx.db.get(tournamentId)))!.settings;
+
+  test("saved with the fee, audit-logged, and kept when other settings are saved", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { paymentQrUrl: QR });
+    await asOwner(t).mutation(api.tournaments.setRegistrationFee, { tournamentId, fee: 300, qrOnly: true });
+    expect(await stored(t, tournamentId)).toMatchObject({ registrationFee: 300, qrPaymentOnly: true });
+    const log = (await t.run((ctx) => ctx.db.query("auditLogs").collect())).find((l) => l.action === "set_registration_fee");
+    expect(log?.newData).toMatchObject({ registrationFee: 300, qrPaymentOnly: true });
+
+    // Omitted keeps it.
+    await asOwner(t).mutation(api.tournaments.setRegistrationFee, { tournamentId, fee: 400 });
+    expect(await stored(t, tournamentId)).toMatchObject({ registrationFee: 400, qrPaymentOnly: true });
+
+    // The settings modal never sends it.
+    const { qrPaymentOnly: _omitted, ...modalSettings } = await stored(t, tournamentId);
+    await asOwner(t).mutation(api.tournaments.update, { id: tournamentId, settings: { ...modalSettings, maxPlayersPerTeam: 6 } });
+    expect(await stored(t, tournamentId)).toMatchObject({ maxPlayersPerTeam: 6, qrPaymentOnly: true });
+
+    await asOwner(t).mutation(api.tournaments.setRegistrationFee, { tournamentId, fee: 400, qrOnly: false });
+    expect((await stored(t, tournamentId)).qrPaymentOnly).toBeUndefined();
+  });
+
+  test("needs a payment QR and a fee; making registration free clears it", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    await expect(asOwner(t).mutation(api.tournaments.setRegistrationFee, { tournamentId, fee: 300, qrOnly: true })).rejects.toThrow(/QR/);
+    expect((await stored(t, tournamentId)).qrPaymentOnly).toBeUndefined();
+
+    await t.run((ctx) => ctx.db.patch(tournamentId, { settings: { basePurse: 1_000_000, minBidIncrement: 25_000, maxPlayersPerTeam: 5, registrationOpen: true, paymentQrUrl: QR } }));
+    await expect(asOwner(t).mutation(api.tournaments.setRegistrationFee, { tournamentId, fee: 0, qrOnly: true })).rejects.toThrow(/fee/);
+    await asOwner(t).mutation(api.tournaments.setRegistrationFee, { tournamentId, fee: 300, qrOnly: true });
+    await asOwner(t).mutation(api.tournaments.setRegistrationFee, { tournamentId, fee: 0 });
+    expect((await stored(t, tournamentId)).qrPaymentOnly).toBeUndefined();
+  });
+
+  test("on: the form says so, paying in person is refused, the QR screenshot still works", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300, paymentQrUrl: QR, qrPaymentOnly: true });
+    expect(await t.query(api.registrations.getPublicInfo, { tournamentId })).toMatchObject({ qrOnly: true });
+    const registrationId = (await t.mutation(api.registrations.submit, { tournamentId, ...entry() })).registrationId as Id<"registrations">;
+    await expect(t.mutation(api.registrations.chooseOfflinePayment, { registrationId })).rejects.toThrow(/QR/);
+    expect((await registrations(t))[0].paymentMethod).toBeUndefined();
+    await t.mutation(api.registrations.submitPaymentProof, { registrationId, proofUrl: PROOF });
+    expect((await registrations(t))[0]).toMatchObject({ status: "paid", paymentMethod: "qr" });
+  });
+
+  test("the QR removed later: the setting stops applying, so registrants can still pay", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300, qrPaymentOnly: true });
+    expect(await t.query(api.registrations.getPublicInfo, { tournamentId })).toMatchObject({ qrOnly: false });
+    const registrationId = (await t.mutation(api.registrations.submit, { tournamentId, ...entry() })).registrationId as Id<"registrations">;
+    await t.mutation(api.registrations.chooseOfflinePayment, { registrationId });
+    expect((await registrations(t))[0]).toMatchObject({ paymentMethod: "offline" });
+  });
+});
+
+describe("playing style", () => {
+  test("Batter and Bowler together are refused (that's an All-Rounder); the allowed combinations go through", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    for (const role of [["Batter", "Bowler"], ["Batter", "Bowler", "All-Rounder"]]) {
+      await expect(t.mutation(api.registrations.submit, { tournamentId, ...entry({ role }) })).rejects.toThrow(/All-Rounder/);
+    }
+    expect(await registrations(t)).toHaveLength(0);
+    await t.mutation(api.registrations.submit, { tournamentId, ...entry({ role: ["Batter", "All-Rounder", "Wicket Keeper"] }) });
+    expect(await registrations(t)).toHaveLength(1);
+  });
+});
+
 describe("self-selected category", () => {
   test("registrants pick a category; the player gets it on approval", async () => {
     const t = convexTest(schema, modules);
@@ -314,6 +387,7 @@ describe("public info", () => {
       fee: 250,
       coupleFee: 250,
       paymentQrUrl: undefined,
+      qrOnly: false,
       sponsors: [],
       categories: [],
       form: null,

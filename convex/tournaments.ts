@@ -37,6 +37,7 @@ import {
   normalizeFooterText,
   normalizePaymentQrUrl,
   normalizeSponsors,
+  registrationFeeFor,
   validateCategories,
   validateIncrementSlabs,
   validateRegistrationFee,
@@ -786,10 +787,15 @@ export const update = mutation({
     }
 
     const { id, settings: _settings, sponsors: _sponsors, organizationLogoUrl, ...rest } = args;
-    // oneRegistrationPerDevice is set only by setOneRegistrationPerDevice
-    // (audit-logged); the settings modal never sends it, so keep the stored value.
+    // oneRegistrationPerDevice and qrPaymentOnly are set only by their own
+    // audit-logged mutations; the settings modal never sends them, so keep
+    // the stored values.
     const savedSettings = nextSettings
-      ? { ...nextSettings, oneRegistrationPerDevice: tournament.settings.oneRegistrationPerDevice }
+      ? {
+          ...nextSettings,
+          oneRegistrationPerDevice: tournament.settings.oneRegistrationPerDevice,
+          qrPaymentOnly: tournament.settings.qrPaymentOnly,
+        }
       : undefined;
 
     await ctx.db.patch(id, {
@@ -842,12 +848,14 @@ export const update = mutation({
 /**
  * Make registration free (0) or set its fee in whole rupees. Owners only.
  * `coupleFee` is a couple tournament's fee for a couple entry (`fee` is then
- * the solo fee); omitted keeps the stored one. Registrations already
- * submitted keep the fee they were given. Not a locked setting: it can
- * change while the auction is live.
+ * the solo fee); omitted keeps the stored one. `qrOnly` makes registrants pay
+ * by the payment QR (no "pay in person"); it needs a fee and a QR, omitted
+ * keeps the stored value, and making registration free clears it.
+ * Registrations already submitted keep the fee they were given. Not a locked
+ * setting: it can change while the auction is live.
  */
 export const setRegistrationFee = mutation({
-  args: { tournamentId: v.id("tournaments"), fee: v.number(), coupleFee: v.optional(v.number()) },
+  args: { tournamentId: v.id("tournaments"), fee: v.number(), coupleFee: v.optional(v.number()), qrOnly: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const tournament = await ctx.db.get(args.tournamentId);
     if (!tournament) throw new ConvexError("Tournament not found");
@@ -858,9 +866,18 @@ export const setRegistrationFee = mutation({
     const previous = tournament.settings.registrationFee ?? 0;
     const previousCouple = tournament.settings.coupleRegistrationFee;
     const coupleFee = args.coupleFee ?? previousCouple;
-    if (previous === args.fee && previousCouple === coupleFee) return { success: true };
+    const nextFees = { ...tournament.settings, registrationFee: args.fee, coupleRegistrationFee: coupleFee };
+    const free = registrationFeeFor(nextFees, false) === 0 && registrationFeeFor(nextFees, true) === 0;
+    if (args.qrOnly === true) {
+      if (free) throw new ConvexError("Set a registration fee to take it by QR only.");
+      if (!tournament.settings.paymentQrUrl) throw new ConvexError("Add a payment QR in Settings before taking the fee by QR only.");
+    }
+    const previousQrOnly = tournament.settings.qrPaymentOnly === true;
+    // Stored only when on (patching undefined removes the field).
+    const qrOnly = !free && (args.qrOnly ?? previousQrOnly) ? true : undefined;
+    if (previous === args.fee && previousCouple === coupleFee && previousQrOnly === (qrOnly === true)) return { success: true };
     await ctx.db.patch(args.tournamentId, {
-      settings: { ...tournament.settings, registrationFee: args.fee, coupleRegistrationFee: coupleFee },
+      settings: { ...tournament.settings, registrationFee: args.fee, coupleRegistrationFee: coupleFee, qrPaymentOnly: qrOnly },
       updatedAt: Date.now(),
     });
     await logAdminAction(ctx, {
@@ -869,8 +886,8 @@ export const setRegistrationFee = mutation({
       action: "set_registration_fee",
       targetType: "tournament",
       targetId: args.tournamentId,
-      previousData: { registrationFee: previous, coupleRegistrationFee: previousCouple },
-      newData: { registrationFee: args.fee, coupleRegistrationFee: coupleFee },
+      previousData: { registrationFee: previous, coupleRegistrationFee: previousCouple, qrPaymentOnly: previousQrOnly },
+      newData: { registrationFee: args.fee, coupleRegistrationFee: coupleFee, qrPaymentOnly: qrOnly === true },
       tournamentId: args.tournamentId,
     });
     return { success: true };

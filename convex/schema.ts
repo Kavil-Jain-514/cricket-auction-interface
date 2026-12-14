@@ -112,6 +112,10 @@ export default defineSchema({
       oneRegistrationPerDevice: v.optional(v.boolean()),
       // UPI QR the registrant scans to pay the fee; they upload a screenshot.
       paymentQrUrl: v.optional(v.string()),
+      // Paid registration only: registrants must pay by scanning paymentQrUrl
+      // (no "pay in person"). Ignored while no QR is set. Absent = off. Set
+      // only by tournaments:setRegistrationFee.
+      qrPaymentOnly: v.optional(v.boolean()),
       // "couple": entries are a couple (one player row with a partner) or a
       // solo player with a gender. Absent = "standard". Fixed once any player
       // or registration exists (tournaments:update).
