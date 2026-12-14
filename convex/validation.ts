@@ -449,6 +449,44 @@ export function partnerLabel(partner: Partner): string {
   return partner.name ?? (partner.gender ? "Partner" : "Female");
 }
 
+/**
+ * Whether registrants must pay by the tournament's QR (no "pay in person").
+ * Only while a QR is set, so removing the QR never leaves them no way to pay.
+ */
+export function qrPaymentOnly(settings: { qrPaymentOnly?: boolean; paymentQrUrl?: string }): boolean {
+  return settings.qrPaymentOnly === true && !!settings.paymentQrUrl;
+}
+
+/**
+ * A player's playing style (standard entries; a couple member picks one type).
+ * Batter and Bowler never go together: someone who does both is an
+ * All-Rounder. Every other combination, or none, is fine.
+ */
+export function playingStyleError(role: readonly string[] | undefined): string | null {
+  if (role?.includes("Batter") && role.includes("Bowler")) {
+    return "Choose Batter or Bowler, not both: pick All-Rounder for a player who does both";
+  }
+  return null;
+}
+
+/**
+ * One click on a playing-style option. Clicking a selected one unselects it.
+ * Batter and Bowler replace each other, and All-Rounder clears both if a
+ * player somehow has both, so every click ends on an allowed combination.
+ */
+export function togglePlayingStyle(role: readonly string[], clicked: string): string[] {
+  if (role.includes(clicked)) return role.filter((r) => r !== clicked);
+  const clears =
+    clicked === "Batter"
+      ? ["Bowler"]
+      : clicked === "Bowler"
+        ? ["Batter"]
+        : clicked === "All-Rounder" && playingStyleError(role) !== null
+          ? ["Batter", "Bowler"]
+          : [];
+  return [...role.filter((r) => !clears.includes(r)), clicked];
+}
+
 /** The types a couple member picks one of (Allrounder, Bat, Bowl on the form). */
 export const COUPLE_TYPES = ["All-Rounder", "Batter", "Bowler"];
 

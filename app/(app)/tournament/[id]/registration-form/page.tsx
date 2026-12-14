@@ -115,7 +115,7 @@ export default function RegistrationFormPage({ params }: { params: Promise<{ id:
 
       {tournament && (
         <>
-          <RegistrationFeeCard key={`fee-${tournament.settings.registrationFee ?? 0}-${tournament.settings.coupleRegistrationFee ?? ''}`} tournament={tournament} />
+          <RegistrationFeeCard key={`fee-${tournament.settings.registrationFee ?? 0}-${tournament.settings.coupleRegistrationFee ?? ''}-${tournament.settings.qrPaymentOnly === true}-${!!tournament.settings.paymentQrUrl}`} tournament={tournament} />
           <RegistrationDeviceCard tournament={tournament} />
           <RegistrationLogosCard tournament={tournament} />
         </>

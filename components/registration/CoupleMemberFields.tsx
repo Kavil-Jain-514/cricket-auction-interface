@@ -82,7 +82,7 @@ export function CoupleMemberFields({ title, idPrefix, value, onChange, required 
     <fieldset className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/40 p-3">
       <legend className="px-1 text-sm font-semibold text-slate-200">{title}</legend>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Phone Number (CricHeroes) *" htmlFor={id('phone')}>
+        <Field label="Phone Number (CricHeroes) *" htmlFor={id('phone')} className="col-span-2 sm:col-span-1">
           <Input id={id('phone')} required inputMode="tel" value={value.phoneNumber} onChange={(e) => onChange({ phoneNumber: e.target.value })} placeholder="98765 43210" className={formInputCls} />
         </Field>
         {!hidden.age && (
@@ -132,7 +132,7 @@ export function CoupleMemberFields({ title, idPrefix, value, onChange, required 
         ))}
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {!hidden.tshirtSize && (
           <Field label={label('Jersey size', required.tshirtSize)} htmlFor={id('size')}>
             <NativeSelect id={id('size')} required={required.tshirtSize} value={value.tshirtSize} onChange={(e) => onChange({ tshirtSize: e.target.value as MemberValues['tshirtSize'] })} className={formInputCls}>

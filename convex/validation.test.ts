@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import {
   normalizePhone,
+  playingStyleError,
+  togglePlayingStyle,
   validateCategories,
   validateIncrementSlabs,
   validateAge,
@@ -209,5 +211,43 @@ describe("validateIncrementSlabs", () => {
     expect(validateIncrementSlabs([{ fromAmount: 0, increment: 0 }], 10_000_000)).not.toBeNull();
     expect(validateIncrementSlabs([{ fromAmount: 0, increment: 2_000_000 }], 10_000_000)).not.toBeNull();
     expect(validateIncrementSlabs([{ fromAmount: -1, increment: 25_000 }], 10_000_000)).not.toBeNull();
+  });
+});
+
+describe("playing style", () => {
+  const B = "Batter", BO = "Bowler", AR = "All-Rounder", WK = "Wicket Keeper";
+  const ALLOWED = [[B, AR, WK], [BO, AR, WK], [B, WK], [B], [BO], [BO, WK], [B, AR], [BO, AR], [WK], [AR], [AR, WK]];
+
+  test("exactly the 11 combinations (and none) are allowed: never Batter with Bowler", () => {
+    const roles = [B, BO, AR, WK];
+    const subsets = Array.from({ length: 16 }, (_, mask) => roles.filter((_, i) => mask & (1 << i)));
+    const allowed = subsets.filter((s) => playingStyleError(s) === null).map((s) => [...s].sort().join("+"));
+    expect(allowed.sort()).toEqual(["", ...ALLOWED.map((s) => [...s].sort().join("+"))].sort());
+  });
+
+  test("All-Rounder after Batter and Bowler clears both", () => {
+    expect(togglePlayingStyle([B, BO], AR)).toEqual([AR]);
+    expect(togglePlayingStyle([B, BO, WK], AR)).toEqual([WK, AR]);
+  });
+
+  test("Batter and Bowler replace each other; All-Rounder and Wicket Keeper add", () => {
+    expect(togglePlayingStyle([B, AR, WK], BO)).toEqual([AR, WK, BO]);
+    expect(togglePlayingStyle([BO], B)).toEqual([B]);
+    expect(togglePlayingStyle([B], AR)).toEqual([B, AR]);
+    expect(togglePlayingStyle([BO, AR], WK)).toEqual([BO, AR, WK]);
+  });
+
+  test("clicking a selected role unselects it", () => {
+    expect(togglePlayingStyle([B, AR], AR)).toEqual([B]);
+    expect(togglePlayingStyle([WK], WK)).toEqual([]);
+  });
+
+  test("every sequence of clicks ends on an allowed combination", () => {
+    const roles = [B, BO, AR, WK];
+    let role: string[] = [];
+    for (let i = 0; i < 200; i++) {
+      role = togglePlayingStyle(role, roles[(i * 7 + (i >> 2)) % 4]);
+      expect(playingStyleError(role)).toBeNull();
+    }
   });
 });

@@ -10,15 +10,18 @@ type Props = {
   className?: string;
 };
 
-const logoCls = 'h-20 w-20 shrink-0 rounded-2xl border border-slate-700 bg-slate-900 object-contain p-1 shadow-lg sm:h-24 sm:w-24';
+// Phones show the logos larger (they sit above the name, not beside it).
+const logoCls = 'h-28 w-28 min-[380px]:h-32 min-[380px]:w-32 shrink-0 rounded-2xl border border-slate-700 bg-slate-900 object-contain p-1 shadow-lg sm:h-24 sm:w-24';
+// A single logo has the row to itself on phones.
+const soloLogoCls = 'h-36 w-36 sm:h-24 sm:w-24';
 
-function Logo({ src, alt }: { src: string; alt: string }) {
+function Logo({ src, alt, className }: { src: string; alt: string; className?: string }) {
   return (
     <ImgWithFallback
       src={src}
       alt={alt}
-      className={logoCls}
-      fallback={<div className={cn(logoCls, 'flex items-center justify-center')}><Trophy className="h-10 w-10 text-yellow-500" aria-hidden /></div>}
+      className={cn(logoCls, className)}
+      fallback={<div className={cn(logoCls, className, 'flex items-center justify-center')}><Trophy className="h-10 w-10 text-yellow-500" aria-hidden /></div>}
     />
   );
 }
@@ -40,10 +43,10 @@ export function RegistrationHeader({ name, description, logoUrl, organizationLog
 
   if (both) {
     return (
-      <div className={cn('px-5 pt-6 pb-5', className)}>
+      <div className={cn('px-4 pt-6 pb-5 sm:px-5', className)}>
         {/* Phones: logos side by side, then the name. */}
-        <div className="flex flex-col items-center gap-3 sm:hidden">
-          <div className="flex items-center justify-center gap-4">
+        <div className="flex flex-col items-center gap-4 sm:hidden">
+          <div className="flex items-center justify-center gap-3">
             <Logo src={logoUrl!} alt={`${name} logo`} />
             <Logo src={organizationLogoUrl!} alt="Organiser logo" />
           </div>
@@ -63,7 +66,7 @@ export function RegistrationHeader({ name, description, logoUrl, organizationLog
   return (
     <div className={cn('flex flex-col items-center gap-3 px-5 pt-6 pb-5', className)}>
       {only ? (
-        <Logo src={only} alt={logoUrl ? `${name} logo` : 'Organiser logo'} />
+        <Logo src={only} alt={logoUrl ? `${name} logo` : 'Organiser logo'} className={soloLogoCls} />
       ) : (
         <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-yellow-500/15 sm:h-24 sm:w-24">
           <Trophy className="h-12 w-12 text-yellow-500" aria-hidden />
