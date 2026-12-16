@@ -32,6 +32,31 @@ describe("pdfImageUrl", () => {
   });
 });
 
+describe("pdfImageUrl, high quality", () => {
+  const hq = { aspect: 0.85, width: 800, highQuality: true };
+
+  it("asks Cloudinary for a larger, less compressed face crop", () => {
+    expect(pdfImageUrl("https://res.cloudinary.com/x/image/upload/v1/a.webp", hq)).toBe(
+      "https://res.cloudinary.com/x/image/upload/f_jpg,q_90,c_fill,g_auto:faces,ar_0.85,w_800/v1/a.webp",
+    );
+  });
+
+  it("drops a small stored transform instead of keeping its size", () => {
+    expect(pdfImageUrl("https://res.cloudinary.com/x/image/upload/f_auto,q_auto,w_200/v1/a.png", hq)).toBe(
+      "https://res.cloudinary.com/x/image/upload/f_jpg,q_90,c_fill,g_auto:faces,ar_0.85,w_800/v1/a.png",
+    );
+  });
+
+  it("asks Google for more than the 400 px thumbnail stored on import", () => {
+    expect(pdfImageUrl("https://lh3.googleusercontent.com/d/abc=w400", hq)).toBe("https://lh3.googleusercontent.com/d/abc=w1600");
+  });
+
+  it("leaves other links alone", () => {
+    const url = "https://drive.google.com/uc?id=abc";
+    expect(pdfImageUrl(url, hq)).toBe(url);
+  });
+});
+
 describe("pdfImageFormat", () => {
   it("accepts only JPEG and PNG", () => {
     expect(pdfImageFormat("data:image/png;base64,AA")).toBe("PNG");

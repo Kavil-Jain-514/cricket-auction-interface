@@ -5,7 +5,7 @@ import { useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { Id } from '@/convex/_generated/dataModel';
 import Link from 'next/link';
-import { ArrowLeft, Plus, Users, Eye, UserPlus } from 'lucide-react';
+import { ArrowLeft, Plus, Users, Eye, UserPlus, Images } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Navbar } from '@/components/layout/Navbar';
 import { TeamCard } from '@/components/teams/TeamCard';
@@ -13,6 +13,7 @@ import { TeamForm } from '@/components/teams/TeamForm';
 import { TeamRequestsPanel } from '@/components/teams/TeamRequestsPanel';
 import { TeamPursesPanel } from '@/components/teams/TeamPursesPanel';
 import { InviteTeamOwnersModal } from '@/components/teams/InviteTeamOwnersModal';
+import { downloadTeamPhotosPdf } from '@/lib/generateTeamPhotosPdf';
 import { useTournamentRole } from '@/hooks/useTournamentRole';
 
 export default function TeamsPage({ params }: { params: Promise<{ id: string }> }) {
@@ -20,10 +21,13 @@ export default function TeamsPage({ params }: { params: Promise<{ id: string }> 
   const tournamentId = id as Id<"tournaments">;
   const [showAddForm, setShowAddForm] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
+  const [downloadingPhotos, setDownloadingPhotos] = useState(false);
   const { canManage } = useTournamentRole(tournamentId);
   
   const tournament = useQuery(api.tournaments.getById, { id: tournamentId });
   const teams = useQuery(api.teams.listByTournament, { tournamentId });
+  // The same query the cards run, so it costs no extra subscription.
+  const players = useQuery(api.players.listByTournament, { tournamentId });
   const auctionRooms = useQuery(api.auctions.getAuctionRooms, { tournamentId });
   // `undefined` while the query loads so cards keep delete gated until we
   // positively know whether an auction is live.
@@ -32,6 +36,17 @@ export default function TeamsPage({ params }: { params: Promise<{ id: string }> 
     : auctionRooms.some((room) => room.status === "live");
   // Team purses are locked while a room is live or paused (teams:setTeamPurses).
   const isAuctionRunning = auctionRooms?.some((room) => room.status === "live" || room.status === "paused") ?? true;
+
+  // Every team's player names and photos in one PDF, each team on its own pages.
+  const handleDownloadPhotos = async () => {
+    if (!teams) return;
+    setDownloadingPhotos(true);
+    try {
+      await downloadTeamPhotosPdf({ tournament, teams, players, fileLabel: tournament?.name ?? 'Teams' });
+    } finally {
+      setDownloadingPhotos(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-linear-to-br from-slate-950 via-slate-900 to-slate-950 text-white">
@@ -60,6 +75,12 @@ export default function TeamsPage({ params }: { params: Promise<{ id: string }> 
                 </div>
               )}
               
+              {(canManage || tournament?.status === 'completed') && teams && teams.length > 0 && (
+                <Button variant="outline" onClick={handleDownloadPhotos} disabled={downloadingPhotos} className="min-h-11 touch-target w-full sm:w-auto border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white">
+                  <Images className="w-4 h-4 mr-2" />
+                  {downloadingPhotos ? 'Preparing PDF...' : 'Player photos PDF'}
+                </Button>
+              )}
               {canManage && (
                 <Button variant="outline" onClick={() => setShowInvite(true)} className="min-h-11 touch-target w-full sm:w-auto border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white">
                   <UserPlus className="w-4 h-4 mr-2" />

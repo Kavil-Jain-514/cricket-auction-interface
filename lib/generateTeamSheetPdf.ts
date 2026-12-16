@@ -124,12 +124,12 @@ function pdfSafeData(data: TeamSheetData): TeamSheetData {
 }
 
 /** Dark text on a light team colour, white on a dark one. */
-function textOn(rgb: { r: number; g: number; b: number }): Rgb {
+export function textOn(rgb: { r: number; g: number; b: number }): Rgb {
   const luminance = (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255;
   return luminance > 0.62 ? INK : [255, 255, 255];
 }
 
-function initials(name: string): string {
+export function initials(name: string): string {
   return name
     .split(/\s+/)
     .filter(Boolean)
@@ -139,7 +139,7 @@ function initials(name: string): string {
 }
 
 /** A logo contained in a white rounded tile. */
-function drawLogoTile(doc: jsPDF, dataUrl: string, x: number, y: number, size: number) {
+export function drawLogoTile(doc: jsPDF, dataUrl: string, x: number, y: number, size: number) {
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(226, 232, 240);
   doc.setLineWidth(0.2);
@@ -343,7 +343,7 @@ function drawCard(
 }
 
 /** Footer on every page: where the PDF came from, the Bid11Pro mark and the page number. */
-function drawFooters(doc: jsPDF, width: number) {
+export function drawFooters(doc: jsPDF, width: number) {
   const pages = doc.getNumberOfPages();
   const baseline = doc.internal.pageSize.getHeight() - 8;
   for (let page = 1; page <= pages; page++) {
