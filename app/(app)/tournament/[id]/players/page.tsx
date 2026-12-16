@@ -6,7 +6,7 @@ import { useQuery, useMutation } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { Doc, Id } from '@/convex/_generated/dataModel';
 import Link from 'next/link';
-import { ArrowLeft, Plus, Upload, Users, Trash2, AlertTriangle, Download, Eye, X, Search, Heart } from 'lucide-react';
+import { ArrowLeft, Plus, Upload, Users, Trash2, AlertTriangle, Download, Eye, X, Search, Heart, Images } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Navbar } from '@/components/layout/Navbar';
@@ -28,6 +28,7 @@ import { drawSponsorGrid, fitTitleLines, loadPdfBranding, sponsorGridHeight, tru
 import { drawPlayersPdfHeader } from '@/lib/playersPdfHeader';
 import { generateCaptainsPdf } from '@/lib/generateCaptainsPdf';
 import { captainPdfEntries } from '@/lib/captainPdfEntries';
+import { buildPhotosZip, playerPhotoFiles } from '@/lib/playerPhotosZip';
 
 const PDF_IMAGE_CONCURRENCY = 6;
 const PDF_SPONSOR_LAYOUT = { tileW: 34, tileH: 20, gap: 4 };
@@ -115,6 +116,42 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
   // Teams with a captain, chosen from the players or typed in by hand.
   const teamCaptainCount = (teams ?? []).filter(t => t.captainPlayerId || t.captainName?.trim()).length;
   const hasDownloadChoices = hasCaptains || teamCaptainCount > 0;
+
+  // Every player's photo, full size, in one ZIP. Null when not running.
+  const [photosProgress, setPhotosProgress] = useState<{ done: number; total: number } | null>(null);
+  const handleDownloadPhotos = async () => {
+    const files = playerPhotoFiles(allPlayers ?? []);
+    if (files.length === 0) {
+      toast.error('No player has a photo yet');
+      return;
+    }
+    setPhotosProgress({ done: 0, total: files.length });
+    toast.info(`Downloading ${files.length} photo${files.length === 1 ? '' : 's'}. Keep this page open.`);
+    try {
+      const { zip, saved, failed, reduced } = await buildPhotosZip(files, {
+        onProgress: (done) => setPhotosProgress({ done, total: files.length }),
+      });
+      if (saved === 0) {
+        toast.error('None of the photos could be loaded. Check that their links are public.');
+        return;
+      }
+      const url = URL.createObjectURL(zip);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${(tournament?.name ?? '').replace(/[^\p{L}\p{M}\p{N}]+/gu, '_') || 'Tournament'}_Player_Photos.zip`;
+      link.click();
+      // Later, so the browser has started saving the file.
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      toast.success(`Downloaded ${saved} player photo${saved === 1 ? '' : 's'}`);
+      const listed = (names: string[]) => `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`;
+      if (failed.length > 0) toast.warning(`Could not be loaded: ${listed(failed)}`, { duration: 15_000 });
+      if (reduced.length > 0) toast.warning(`Too large for full size, saved at 2000 px: ${listed(reduced)}`, { duration: 15_000 });
+    } catch (error) {
+      toast.error(getErrorMessage(error, 'Failed to download the photos'));
+    } finally {
+      setPhotosProgress(null);
+    }
+  };
 
   // Captains only: one card per team with its captain and team details.
   const handleDownloadCaptains = useCallback(async () => {
@@ -559,6 +596,21 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
                       </>
                     )}
                   </div>
+                  <Button
+                    variant="outline"
+                    onClick={handleDownloadPhotos}
+                    disabled={photosProgress !== null}
+                    aria-label="Download all player photos as a ZIP"
+                    title="Download all player photos in full size (ZIP)"
+                    className="border-green-500/50 text-green-400 hover:bg-green-500/10 hover:text-green-300 h-11 px-3 sm:px-4 text-sm disabled:opacity-50"
+                  >
+                    <Images className="w-4 h-4 sm:mr-2" />
+                    {photosProgress ? (
+                      <span className="ml-2 sm:ml-0 tabular-nums">{photosProgress.done} / {photosProgress.total}</span>
+                    ) : (
+                      <span className="hidden sm:inline">Photos ZIP</span>
+                    )}
+                  </Button>
                   <Button
                     variant="outline"
                     onClick={() => setShowDeleteConfirm(true)}
