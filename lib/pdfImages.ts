@@ -34,21 +34,34 @@ export interface PdfImageOptions {
   aspect?: number;
   /** Cut off empty margins (logos): see logoContentBounds. */
   trim?: boolean;
+  /**
+   * For large photos (the team photos PDF): light compression, and a full
+   * `width` even when the stored URL asks for a small version.
+   */
+  highQuality?: boolean;
 }
+
+/** Width asked of Google for a high quality photo; imported links are stored with "=w400". */
+const GOOGLE_PHOTO_WIDTH = 1600;
 
 /**
  * Cloudinary URL that returns a JPEG (or PNG) no wider than `width` px. If the
  * URL already starts with a transformation that has f_auto, that becomes the
  * chosen format so the two don't conflict. Other URLs are returned unchanged.
  */
-export function pdfImageUrl(url: string, { width = 300, format = "jpg", aspect }: PdfImageOptions = {}): string {
-  if (!isCloudinaryImage(url)) return url;
-  const [head, tail] = splitOnce(url, "/upload/");
+export function pdfImageUrl(url: string, { width = 300, format = "jpg", aspect, highQuality }: PdfImageOptions = {}): string {
+  if (!isCloudinaryImage(url)) {
+    const googleThumbnail = highQuality && /^https:\/\/lh3\.googleusercontent\.com\/.+=w\d+$/.test(url);
+    return googleThumbnail ? url.replace(/=w\d+$/, `=w${GOOGLE_PHOTO_WIDTH}`) : url;
+  }
+  const [head, rest] = splitOnce(url, "/upload/");
+  let tail = rest;
   const firstSegment = tail.split("/")[0];
   if (/(^|,)f_auto(,|$)/.test(firstSegment)) {
-    return `${head}/upload/${tail.replace("f_auto", `f_${format}`)}`;
+    if (highQuality) tail = tail.slice(firstSegment.length + 1);
+    else return `${head}/upload/${tail.replace("f_auto", `f_${format}`)}`;
   }
-  const quality = format === "jpg" ? "q_80," : "";
+  const quality = format === "jpg" ? (highQuality ? "q_90," : "q_80,") : "";
   const size = aspect ? faceCrop(String(Math.round(aspect * 100) / 100), width) : `c_limit,w_${width}`;
   return `${head}/upload/f_${format},${quality}${size}/${tail}`;
 }
@@ -206,20 +219,22 @@ function toTrimmedPngDataUrl(dataUrl: string): Promise<string | null> {
   });
 }
 
-/** Crops a data URL to `aspect` (see coverCropRect), as JPEG. */
-function toCroppedDataUrl(dataUrl: string, aspect: number): Promise<string | null> {
+/** Crops a data URL to `aspect` (see coverCropRect), as JPEG, no wider than `maxWidth` when given. */
+function toCroppedDataUrl(dataUrl: string, aspect: number, { maxWidth = Infinity, quality = 0.85 } = {}): Promise<string | null> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       if (!img.naturalWidth || !img.naturalHeight) return resolve(null);
       const r = coverCropRect(img.naturalWidth, img.naturalHeight, aspect);
       const canvas = document.createElement("canvas");
-      canvas.width = r.width;
-      canvas.height = r.height;
+      const scale = Math.min(1, maxWidth / r.width);
+      canvas.width = Math.round(r.width * scale);
+      canvas.height = Math.round(r.height * scale);
       const ctx = canvas.getContext("2d");
       if (!ctx) return resolve(null);
-      ctx.drawImage(img, r.x, r.y, r.width, r.height, 0, 0, r.width, r.height);
-      resolve(canvas.toDataURL("image/jpeg", 0.85));
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, r.x, r.y, r.width, r.height, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/jpeg", quality));
     };
     img.onerror = () => resolve(null);
     img.src = dataUrl;
@@ -251,7 +266,9 @@ export async function loadPdfImage(url: string, options?: PdfImageOptions): Prom
     const dataUrl = await fetchDataUrl(pdfImageUrl(url, options));
     if (!dataUrl) return null;
     // Cloudinary already cropped it; anything else is trimmed here.
-    if (options?.aspect && !isCloudinaryImage(url)) return await toCroppedDataUrl(dataUrl, options.aspect);
+    if (options?.aspect && !isCloudinaryImage(url)) {
+      return await toCroppedDataUrl(dataUrl, options.aspect, options.highQuality ? { maxWidth: options.width, quality: 0.92 } : {});
+    }
     if (options?.trim) return (await toTrimmedPngDataUrl(dataUrl)) ?? (pdfImageFormat(dataUrl) ? dataUrl : null);
     return pdfImageFormat(dataUrl) ? dataUrl : await toPngDataUrl(dataUrl);
   } catch {

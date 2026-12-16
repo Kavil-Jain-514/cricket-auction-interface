@@ -3,7 +3,7 @@
 import { Doc, Id } from '@/convex/_generated/dataModel';
 import { useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
-import { Users, Download, IdCard } from 'lucide-react';
+import { Users, Download, IdCard, Images } from 'lucide-react';
 import { useState } from 'react';
 import { formatCurrency, getErrorMessage } from '@/lib/utils';
 import { motion } from 'framer-motion';
@@ -18,6 +18,7 @@ import { generateTeamPdf } from '@/lib/generateTeamPdf';
 import { buildTeamPdfPlayers } from '@/lib/teamPdfPlayers';
 import { generateTeamSheetPdf } from '@/lib/generateTeamSheetPdf';
 import { buildTeamSheetEntries } from '@/lib/teamSheetEntries';
+import { downloadTeamPhotosPdf } from '@/lib/generateTeamPhotosPdf';
 import { useTournamentRole } from '@/hooks/useTournamentRole';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 
@@ -123,6 +124,9 @@ export function TeamCard({ team, tournamentId, isAuctionLive }: TeamCardProps) {
       toast.error(getErrorMessage(error, 'Failed to generate the team sheet'));
     }
   };
+
+  // Third download: only names and large photos.
+  const handleDownloadPhotos = () => downloadTeamPhotosPdf({ tournament, teams: [team], players, fileLabel: team.name });
 
   const handleDelete = async () => {
     if (!(await confirm({
@@ -263,6 +267,14 @@ export function TeamCard({ team, tournamentId, isAuctionLive }: TeamCardProps) {
                 title="Download team sheet (photos and contact details)"
               >
                 <IdCard className="h-4 w-4" />
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); handleDownloadPhotos(); }}
+                className="flex items-center justify-center rounded-lg p-2 text-slate-400 transition-colors hover:bg-green-500/15 hover:text-green-400 active:scale-95 touch-target"
+                aria-label="Download player photos PDF"
+                title="Download player photos (names and large photos)"
+              >
+                <Images className="h-4 w-4" />
               </button>
               {canModify && (
                 <>
