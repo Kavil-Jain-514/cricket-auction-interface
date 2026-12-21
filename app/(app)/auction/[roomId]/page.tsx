@@ -120,6 +120,21 @@ export default function AuctionPage({ params }: AuctionPageProps) {
       : 'skip'
   );
 
+  // Couple tournaments: solos nobody merged yet. They are never drawn and keep
+  // the auction from starting or finishing, so the console shows who they are.
+  const unmergedSolos = useQuery(
+    api.auctions.getUnmergedSolos,
+    isConsole && liveData && isCoupleFormat(rosterData?.tournament?.settings.format)
+      ? { tournamentId: liveData.auctionRoom.tournamentId }
+      : 'skip',
+  );
+  const solosMessage = unmergedSolos?.message ?? null;
+  // Changes when a solo is merged or removed, or an entry is added, while solos
+  // hold up the auction: the auto-loader then tries again. '' otherwise.
+  const heldUpKey = solosMessage
+    ? `${unmergedSolos?.playerIds.join()}:${rosterData?.stats.pending ?? 0}`
+    : '';
+
   // Latest SOLD/UNSOLD event — authoritative trigger + data for the viewer
   // result popup (replaces the racy client-side ref reconstruction). Skipped
   // for admins, who drive the popup directly from finalizePlayerSale.
@@ -698,7 +713,11 @@ export default function AuctionPage({ params }: AuctionPageProps) {
     async (action: 'continue' | 'finalizeUnsold' | 'end') => {
       setResolvingStall(true);
       try {
-        await resolveStalledRound({ auctionRoomId, action });
+        const res = await resolveStalledRound({ auctionRoomId, action });
+        if (!res.success) {
+          toast.error('reason' in res ? res.reason : 'Failed to resolve the round');
+          return;
+        }
         toast.success(
           action === 'continue' ? 'Starting another unsold round' : 'Auction ended',
         );
@@ -730,7 +749,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
     if (auctionData?.auctionRoom?.roundStalled) return;
     const t = setTimeout(() => { handleNextPlayer(); }, 200);
     return () => clearTimeout(t);
-  }, [isConsole, auctionData?.auctionRoom?.status, auctionData?.auctionRoom?.currentPlayerId, showResult, showUnsoldRoundBanner, setBannerId, currentSetId, auctionData?.auctionRoom?.roundStalled, handleNextPlayer]);
+  }, [isConsole, auctionData?.auctionRoom?.status, auctionData?.auctionRoom?.currentPlayerId, showResult, showUnsoldRoundBanner, setBannerId, currentSetId, auctionData?.auctionRoom?.roundStalled, heldUpKey, handleNextPlayer]);
 
   // Wait for both the hot payload and the initial roster before first paint so
   // teams/current-player aren't momentarily empty. Subsequent bid/timer updates
@@ -1133,7 +1152,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
                 {/* Final Unsold: only during the second (unsold) round, once the
                     pending pool is exhausted. Grouped with management (kept away
                     from the primary Finalize action to avoid mis-taps). */}
-                {auctionData.stats?.pending === 0 && (
+                {(auctionData.stats?.pending === 0 || isUnsoldRound) && (
                   <Button
                     onClick={handleFinalUnsold}
                     disabled={!currentPlayer || auctionRoom.status !== 'live'}
@@ -1210,6 +1229,20 @@ export default function AuctionPage({ params }: AuctionPageProps) {
           </div>
         </div>
       </header>
+
+      {isConsole && solosMessage && (
+        <div role="status" className="relative z-10 mx-auto mt-3 w-full max-w-8xl px-3 sm:px-4 lg:px-6">
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <p>
+              {solosMessage}{' '}
+              {auctionRoom.status === 'waiting'
+                ? "The auction can't start until then."
+                : "They won't be drawn, and the auction can't finish until then."}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Viewer Status Flash Notification */}
         {!isConsole && statusFlash && (
@@ -1643,6 +1676,16 @@ export default function AuctionPage({ params }: AuctionPageProps) {
             <p className="text-sm text-slate-300 mb-5">
               Running another identical round would repeat forever. Choose how to proceed:
             </p>
+            {solosMessage ? (
+              <p className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+                {solosMessage} The auction can&apos;t end until then.
+              </p>
+            ) : (stats?.pending ?? 0) > 0 && (
+              <p className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+                {stats.pending} {stats.pending === 1 ? 'entry hasn’t' : 'entries haven’t'} been auctioned yet. Run another
+                round to auction {stats.pending === 1 ? 'it' : 'them'} first.
+              </p>
+            )}
             <div className="space-y-2.5">
               <Button
                 onClick={() => handleResolveStall('continue')}
@@ -1654,7 +1697,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
               </Button>
               <Button
                 onClick={() => handleResolveStall('finalizeUnsold')}
-                disabled={resolvingStall}
+                disabled={resolvingStall || !!solosMessage}
                 variant="outline"
                 className="w-full h-11 border-red-500/50 text-red-400 hover:bg-red-500/10 hover:text-red-300"
               >
@@ -1663,7 +1706,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
               </Button>
               <Button
                 onClick={() => handleResolveStall('end')}
-                disabled={resolvingStall}
+                disabled={resolvingStall || !!solosMessage}
                 variant="outline"
                 className="w-full h-11 border-slate-600 hover:bg-slate-800"
               >

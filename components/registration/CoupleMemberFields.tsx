@@ -7,7 +7,7 @@ import { Field, formInputCls } from '@/components/ui/form-modal';
 import { PLAYER_TSHIRT_SIZES, type TshirtSize } from '@/components/players/PlayerFormFields';
 import { COUPLE_TYPE_OPTIONS } from '@/lib/couple';
 import { RANKING_OPTIONS, type Partner } from '@/convex/validation';
-import { cn, getRoleBadgeBg } from '@/lib/utils';
+import { cn, getRoleBadgeBg, PLAYER_ROLES } from '@/lib/utils';
 
 /** One couple member as the inputs hold it (numbers as typed). */
 export interface MemberValues {
@@ -15,6 +15,11 @@ export interface MemberValues {
   age: string;
   /** One of COUPLE_TYPE_OPTIONS' values, or '' for none. */
   type: string;
+  /**
+   * A merged couple's partner only: every playing style they registered with
+   * as a solo player (any of PLAYER_ROLES). Replaces `type`.
+   */
+  roles?: string[];
   battingBowlingHand: 'Right-handed' | 'Left-handed';
   tshirtSize: '' | TshirtSize;
   jerseyNumber: string;
@@ -38,7 +43,7 @@ export function memberToEntry(m: MemberValues): Partner & { phoneNumber: string 
   return {
     phoneNumber: m.phoneNumber,
     age: toNumber(m.age),
-    role: m.type ? [m.type] : [],
+    role: m.roles ?? (m.type ? [m.type] : []),
     battingBowlingHand: m.battingBowlingHand,
     tshirtSize: m.tshirtSize || undefined,
     jerseyNumber: toNumber(m.jerseyNumber),
@@ -53,6 +58,8 @@ export function entryToMember(p: Partial<Partner> | undefined): MemberValues {
     phoneNumber: p.phoneNumber ?? '',
     age: p.age != null ? String(p.age) : '',
     type: p.role?.[0] ?? '',
+    // Only a merged couple's partner has a name.
+    ...(p.name !== undefined ? { roles: p.role ?? [] } : {}),
     battingBowlingHand: p.battingBowlingHand ?? 'Right-handed',
     tshirtSize: p.tshirtSize ?? '',
     jerseyNumber: p.jerseyNumber != null ? String(p.jerseyNumber) : '',
@@ -77,6 +84,7 @@ interface CoupleMemberFieldsProps {
 export function CoupleMemberFields({ title, idPrefix, value, onChange, required = {}, hidden = {} }: CoupleMemberFieldsProps) {
   const label = (text: string, on?: boolean) => (on ? `${text} *` : text);
   const id = (field: string) => `${idPrefix}-${field}`;
+  const { roles } = value;
 
   return (
     <fieldset className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/40 p-3">
@@ -94,16 +102,22 @@ export function CoupleMemberFields({ title, idPrefix, value, onChange, required 
 
       {!hidden.role && (
       <div role="group" aria-label={`${title} type`}>
-        <span className="text-sm font-medium text-slate-300">{label('Type', required.role)}</span>
-        <div className="mt-1.5 grid grid-cols-3 gap-2">
-          {COUPLE_TYPE_OPTIONS.map((o) => {
-            const on = value.type === o.value;
+        <span className="text-sm font-medium text-slate-300">{label(roles ? 'Role(s)' : 'Type', required.role)}</span>
+        <div className={cn('mt-1.5 grid gap-2', roles ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3')}>
+          {(roles ? PLAYER_ROLES.map((r) => ({ value: r, label: r })) : COUPLE_TYPE_OPTIONS).map((o) => {
+            const on = roles ? roles.includes(o.value) : value.type === o.value;
             return (
               <button
                 key={o.value}
                 type="button"
                 aria-pressed={on}
-                onClick={() => onChange({ type: on ? '' : o.value })}
+                onClick={() =>
+                  onChange(
+                    roles
+                      ? { roles: on ? roles.filter((r) => r !== o.value) : [...roles, o.value] }
+                      : { type: on ? '' : o.value },
+                  )
+                }
                 className={cn(
                   'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-2 text-sm font-medium transition',
                   on ? cn(getRoleBadgeBg(o.value), 'border-transparent text-white shadow-sm') : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700',

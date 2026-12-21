@@ -113,6 +113,7 @@ export function PlayerEditForm({ player, onClose, onSuccess }: PlayerEditFormPro
         onChange={patchForm}
         categories={tournament?.settings.categories}
         couple={couple}
+        merged={!!player.mergedFrom}
         // A merged couple: its members' names, never a guessed Male / Female.
         memberLabels={
           coupleMemberNames(player) ??

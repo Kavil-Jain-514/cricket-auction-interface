@@ -21,6 +21,30 @@ export function coupleRank(entry: { ranking?: number; partner?: { ranking?: numb
   return entry.ranking + entry.partner.ranking;
 }
 
+/** Solo names listed in a message before "and N more". */
+const MAX_NAMES = 5;
+
+const nameList = (names: readonly string[]): string =>
+  names.length > MAX_NAMES
+    ? `${names.slice(0, MAX_NAMES).join(", ")} and ${names.length - MAX_NAMES} more`
+    : names.join(", ");
+
+/**
+ * What to do about the solos a couple auction can't take (see
+ * auctionLifecycle:loadUnmergedSolos); null when there are none. One solo has
+ * nobody to merge with, and an unsold one must be pending again to merge.
+ */
+export function unmergedSolosMessage(solos: ReadonlyArray<{ name: string; auctionStatus: string }>): string | null {
+  if (solos.length === 0) return null;
+  const names = nameList(solos.map((p) => p.name));
+  if (solos.length === 1) {
+    return `1 player isn't in a couple yet: ${names}. Edit them to add their partner's details, or remove them.`;
+  }
+  const unsold = solos.filter((p) => p.auctionStatus === "unsold").map((p) => p.name);
+  const setPending = unsold.length > 0 ? ` To merge ${nameList(unsold)}, set them back to pending in Manage Players.` : "";
+  return `${solos.length} players aren't in a couple yet: ${names}. Merge them first.${setPending}`;
+}
+
 const KIND_ORDER: Record<CoupleEntryKind, number> = { couple: 0, merged: 1, solo: 2 };
 
 /**

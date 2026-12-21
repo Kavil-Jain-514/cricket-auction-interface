@@ -109,6 +109,16 @@ async function assertCorrectable(ctx: MutationCtx, player: Doc<"players">) {
 }
 
 /**
+ * Couple tournaments: a correction can't sell a solo nobody merged either.
+ * One already sold (an auction from before this rule) can still be corrected.
+ */
+function assertSellableEntry(tournament: Doc<"tournaments"> | null, player: Doc<"players">) {
+  if (tournament?.settings.format === "couple" && !player.partner && player.auctionStatus !== "sold") {
+    throw new ConvexError(`${player.name} isn't in a couple yet, so they can't be sold. Merge them first.`);
+  }
+}
+
+/**
  * Re-price a player already sold to `team`: checks the price difference fits
  * the purse and the squad reserve, then moves only the difference.
  */
@@ -248,6 +258,7 @@ export const reassignPlayer = mutation({
     const newSoldPrice = args.newSoldPrice ?? oldSoldPrice;
     assertSoldPrice(newSoldPrice);
     const tournament = await ctx.db.get(player.tournamentId);
+    assertSellableEntry(tournament, player);
 
     // Get old team if exists
     const oldTeam = oldTeamId ? await ctx.db.get(oldTeamId) : null;
@@ -410,6 +421,7 @@ export const updatePlayerStatus = mutation({
       if (newTeam.tournamentId !== player.tournamentId) {
         throw new ConvexError("Team is not part of this player's tournament");
       }
+      assertSellableEntry(await ctx.db.get(player.tournamentId), player);
     }
 
     // If the player was sold, refund the old team FIRST — whatever the new
