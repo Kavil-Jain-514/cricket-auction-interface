@@ -11,7 +11,8 @@ import { logAdminAction, OWNER_ONLY, RUN_AUCTION, requireTournamentRole } from "
 import { syncTournamentAuctionCounts } from "./auctionCounts";
 import { recomputeTeamPurses } from "./money";
 import { assertFitsOneTransaction } from "./batch";
-import { goLive } from "./auctionLifecycle";
+import { goLive, loadUnmergedSolos } from "./auctionLifecycle";
+import { unmergedSolosMessage } from "./coupleEntries";
 import { confirmsTournamentName } from "./validation";
 
 /** Rows per chunk: ~200 player docs is far below 1 MiB. */
@@ -367,6 +368,8 @@ export const startRehearsal = mutation({
     if (room.status !== "waiting") {
       throw new ConvexError("A rehearsal can only start in a room that hasn't started. Restart the auction first.");
     }
+    const solosLeft = unmergedSolosMessage(await loadUnmergedSolos(ctx, room.tournamentId));
+    if (solosLeft) throw new ConvexError(solosLeft);
     const snapshotId = await takeSnapshot(ctx, room.tournamentId, "before rehearsal", owner._id);
     await goLive(ctx, room);
     await ctx.db.patch(room._id, { rehearsal: true, rehearsalSnapshotId: snapshotId });

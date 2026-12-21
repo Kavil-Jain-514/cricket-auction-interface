@@ -445,6 +445,7 @@ describe("private data follows tournament access", () => {
     const fx = await seed(t);
     const asB = t.withIdentity(ORG_B);
     await expect(asB.query(api.auctions.getReconciliation, { tournamentId: fx.tA })).rejects.toThrow(NO_ACCESS);
+    await expect(asB.query(api.auctions.getUnmergedSolos, { tournamentId: fx.tA })).rejects.toThrow(NO_ACCESS);
     expect((await asB.query(api.auctions.getPendingBidRequests, { auctionRoomId: fx.roomA })).requests).toEqual([]);
     await expect(asB.query(api.results.getResultsExport, { tournamentId: fx.tA, includeContacts: true })).rejects.toThrow(NO_ACCESS);
     expect((await t.withIdentity(ORG_A).query(api.auctions.getPendingBidRequests, { auctionRoomId: fx.roomA })).requests).toHaveLength(1);

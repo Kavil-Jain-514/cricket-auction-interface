@@ -398,7 +398,7 @@ export const update = mutation({
     jerseyName: v.optional(v.string()),
     tshirtSize: tshirtSizeValidator,
     // Couple tournaments only. null removes the partner (a solo entry then
-    // needs a gender) or the gender.
+    // needs a gender; refused for a merged couple, see splitCouple) or the gender.
     gender: v.optional(v.union(v.literal("male"), v.literal("female"), v.null())),
     ranking: v.optional(v.number()),
     partner: v.optional(v.union(partnerValidator, v.null())),
@@ -416,6 +416,14 @@ export const update = mutation({
     // Check if auction is active for this player
     if (player.auctionStatus === "in_auction") {
       throw new ConvexError("Cannot edit player currently in auction");
+    }
+
+    // The second player of a merged couple exists only on this row, so removing
+    // the partner here would lose them. splitCouple gives them their row back.
+    if (args.partner === null && player.mergedFrom) {
+      throw new ConvexError(
+        "This couple was merged from two players. To make them solo again, use Split on the couple's card: both players are kept.",
+      );
     }
 
     const tournament = await ctx.db.get(player.tournamentId);
@@ -459,7 +467,7 @@ export const update = mutation({
         partner: pick(partnerIn, player.partner),
         role: Array.isArray(role) ? role : [role],
         phoneNumber: args.phoneNumber ?? player.phoneNumber,
-      });
+      }, { merged: !!player.mergedFrom });
       if (!format.ok) throw new ConvexError(format.error);
       partner = format.partner;
     }
@@ -479,8 +487,6 @@ export const update = mutation({
     await ctx.db.patch(id, {
       ...updates,
       ...(args.phoneNumber !== undefined ? { phoneNumber } : {}),
-      // Without its partner a merged couple is a plain solo entry: nothing to split.
-      ...(args.partner === null ? { mergedFrom: undefined } : {}),
       updatedAt: Date.now(),
     });
 
@@ -654,7 +660,7 @@ export const mergeCouple = mutation({
         jerseyNumber: second.jerseyNumber,
         ranking: second.ranking,
       },
-    });
+    }, { merged: true });
     if (!format.ok) {
       // Partner errors already name the partner; name the first player too.
       const error = format.error.startsWith(`${second.name}: `) ? format.error : `${first.name}: ${format.error}`;

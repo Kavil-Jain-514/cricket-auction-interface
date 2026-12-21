@@ -65,6 +65,8 @@ interface PlayerFormFieldsProps {
   categories?: PlayerCategory[];
   /** A couple tournament: shows the couple / solo section. */
   couple?: boolean;
+  /** A couple merged from two solo players: it can't be made solo here (the server refuses), only split. */
+  merged?: boolean;
   /**
    * What the couple's two members are called: a merged couple's own names
    * (players:mergeCouple, any genders). Default: Male (the fields above) and Female.
@@ -80,6 +82,7 @@ export function PlayerFormFields({
   basePriceHint,
   categories,
   couple = false,
+  merged = false,
   memberLabels = { first: 'Male', second: 'Female' },
 }: PlayerFormFieldsProps) {
   const inputCls = 'h-11 text-base';
@@ -151,6 +154,11 @@ export function PlayerFormFields({
           <section className="space-y-4">
             <SectionHeading icon={Users} title={values.partner ? 'Couple' : 'Solo entry'} hint={values.partner ? `the fields above are ${memberLabels.first}` : undefined} />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {merged ? (
+                <p className="self-end text-sm text-slate-400">
+                  Merged from two players. To make them solo again, use Split on the couple&apos;s card.
+                </p>
+              ) : (
               <div role="group" aria-label="Entry type" className="grid grid-cols-2 gap-1 self-end rounded-lg border border-slate-700 bg-slate-800/60 p-1">
                 {(['couple', 'solo'] as const).map((mode) => {
                   const on = mode === 'couple' ? !!values.partner : !values.partner;
@@ -167,6 +175,7 @@ export function PlayerFormFields({
                   );
                 })}
               </div>
+              )}
               <div className="grid grid-cols-2 gap-4">
                 <Field label={values.partner ? `${memberLabels.first} ranking *` : 'Ranking *'} htmlFor="ranking">
                   <NativeSelect id="ranking" required value={values.ranking ?? ''} onChange={(e) => onChange({ ranking: e.target.value })} className={inputCls}>
