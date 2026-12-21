@@ -701,6 +701,9 @@ export default defineSchema({
     // Couple made from two solo players (players:mergeCouple); what
     // players:splitCouple restores. Staff only (toPublicPlayer strips it).
     mergedFrom: v.optional(mergedFromValidator),
+    // This player's first row id, when a split made them a new row
+    // (coupleRows.ts playerKey). Snapshots find them by it.
+    originalId: v.optional(v.id("players")),
     playerNumber: v.optional(v.number()), // Auto-incremented player number starting from 1
     basePrice: v.optional(v.number()), // Starting bid price, if undefined inherits from the category, then the tournament
     categoryId: v.optional(v.string()), // tournaments.settings.categories[].id
