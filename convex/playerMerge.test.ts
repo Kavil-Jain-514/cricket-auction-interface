@@ -300,7 +300,8 @@ describe("players.splitCouple", () => {
     };
     expect(strip(await get(t, male))).toEqual(strip(before.male));
     const restored = await get(t, result.partnerId);
-    expect(strip(restored)).toEqual(strip(before.female));
+    // A new row, so it remembers its first id (snapshots find the player by it).
+    expect(strip(restored)).toEqual({ ...strip(before.female), originalId: female });
 
     expect((await get(t, registrationId))?.playerId).toBe(result.partnerId);
     expect((await playersOf(t, tournamentId)).length).toBe(2);
