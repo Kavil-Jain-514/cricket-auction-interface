@@ -236,6 +236,9 @@ async function applySnapshot(
     await ctx.db.patch(tournamentId, { status: snapTournament.status, updatedAt: now });
   }
 
+  // A restore keeps today's tournament type, and only couple tournaments have
+  // per-team purses.
+  const ownPurses = (await ctx.db.get(tournamentId))?.settings.format === "couple";
   for (const row of rows.teams as unknown as Doc<"teams">[]) {
     if (!(await ctx.db.get(row._id))) {
       missing.teams++;
@@ -245,7 +248,7 @@ async function applySnapshot(
       purseRemaining: row.purseRemaining,
       purseSpent: row.purseSpent,
       purseAdjustment: row.purseAdjustment,
-      purse: row.purse,
+      purse: ownPurses ? row.purse : undefined,
       updatedAt: now,
     });
   }
