@@ -109,6 +109,7 @@ export const mergedFromValidator = v.object({
   mergedAt: v.number(),
   partnerPlayer: v.object({
     playerId: v.id("players"),
+    originalId: v.optional(v.id("players")), // see players.originalId
     registrationId: v.optional(v.id("registrations")),
     name: v.string(),
     phoneNumber: v.optional(v.string()),

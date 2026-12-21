@@ -210,16 +210,16 @@ describe("couples and squad rules", () => {
     expect(await t.run((ctx) => ctx.db.get(coupleId))).toMatchObject({ auctionStatus: "sold", teamId: teams[0], soldPrice: 100_000 });
     await expectMoneyInvariants(t, teams);
 
-    // A solo bowler next: Team A's couple already has a female bowler (max 1).
-    const soloId = await t.run(async (ctx) => {
+    // A couple with a bowler next: Team A's couple already has a female bowler (max 1).
+    const nextId = await t.run(async (ctx) => {
       const id = await ctx.db.insert("players", {
         tournamentId,
-        name: "Meera",
+        name: "Arjun & Meera",
         age: 24,
         role: ["Bowler"],
         battingBowlingHand: "Right-handed",
-        gender: "female",
         ranking: 3,
+        partner: { phoneNumber: "9123456781", role: ["Batter"], battingBowlingHand: "Right-handed", ranking: 3 },
         auctionStatus: "pending",
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -229,7 +229,7 @@ describe("couples and squad rules", () => {
     });
     await asAdmin.mutation(api.auctions.startNextPlayer, { auctionRoomId: roomId });
 
-    const roster = (await t.query(api.auctions.getAuctionRoster, { tournamentId, currentPlayerId: soloId }))!;
+    const roster = (await t.query(api.auctions.getAuctionRoster, { tournamentId, currentPlayerId: nextId }))!;
     const teamA = roster.teams.find((team) => team._id === teams[0])!;
     expect(teamA).toMatchObject({ playerCount: 1, playersNeeded: 1, isSquadFull: false });
 

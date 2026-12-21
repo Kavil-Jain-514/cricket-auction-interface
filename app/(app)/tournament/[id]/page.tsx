@@ -436,7 +436,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
                     {registrationSummary && registrationSummary.ready > 0 && (
                       <span
                         className="ml-2 rounded-full bg-orange-500 px-2 py-0.5 text-xs font-bold text-white"
-                        aria-label={`${registrationSummary.ready} waiting for approval`}
+                        aria-label={`${registrationSummary.ready} waiting for review`}
                       >
                         {registrationSummary.ready}
                       </span>

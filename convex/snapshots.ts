@@ -11,7 +11,9 @@ import { logAdminAction, OWNER_ONLY, RUN_AUCTION, requireTournamentRole } from "
 import { syncTournamentAuctionCounts } from "./auctionCounts";
 import { recomputeTeamPurses } from "./money";
 import { assertFitsOneTransaction } from "./batch";
-import { goLive } from "./auctionLifecycle";
+import { goLive, loadUnmergedSolos } from "./auctionLifecycle";
+import { unmergedSolosMessage } from "./coupleEntries";
+import { playerKey, restoreCouples } from "./coupleRows";
 import { confirmsTournamentName } from "./validation";
 
 /** Rows per chunk: ~200 player docs is far below 1 MiB. */
@@ -205,8 +207,11 @@ function withoutSystemFields(row: SnapshotRow) {
 
 /**
  * Put a tournament's auction state back to a snapshot. Teams and players are
- * patched in place (their ids never change); bids, events and live bids are
- * replaced by the snapshot's. A player sold after the snapshot goes back to
+ * patched in place; bids, events and live bids are replaced by the snapshot's.
+ * Couples merged or split since are first put back as they were
+ * (restoreCouples), and players are matched by playerKey: a split gives a
+ * player a new row id, so the snapshot's ids are translated to today's.
+ * `missing.sales` names the players sold in the snapshot but deleted since. A player sold after the snapshot goes back to
  * pending. Rooms come back in `roomStatus(snapshotStatus)`. Callers check
  * access and audit.
  *
@@ -224,13 +229,16 @@ async function applySnapshot(
   const rows = await readSnapshotRows(ctx, snapshot._id);
   const tournamentId = snapshot.tournamentId;
   const now = Date.now();
-  const missing = { teams: 0, rooms: 0 };
+  const missing = { teams: 0, rooms: 0, sales: [] as string[] };
 
   const snapTournament = rows.tournament[0] as unknown as Doc<"tournaments"> | undefined;
   if (snapTournament) {
     await ctx.db.patch(tournamentId, { status: snapTournament.status, updatedAt: now });
   }
 
+  // A restore keeps today's tournament type, and only couple tournaments have
+  // per-team purses.
+  const ownPurses = (await ctx.db.get(tournamentId))?.settings.format === "couple";
   for (const row of rows.teams as unknown as Doc<"teams">[]) {
     if (!(await ctx.db.get(row._id))) {
       missing.teams++;
@@ -240,18 +248,21 @@ async function applySnapshot(
       purseRemaining: row.purseRemaining,
       purseSpent: row.purseSpent,
       purseAdjustment: row.purseAdjustment,
-      purse: row.purse,
+      purse: ownPurses ? row.purse : undefined,
       updatedAt: now,
     });
   }
 
-  const snapPlayers = new Map((rows.players as unknown as Doc<"players">[]).map((p) => [p._id, p]));
+  const snapshotPlayers = rows.players as unknown as Doc<"players">[];
+  const tournament = await ctx.db.get(tournamentId);
+  if (tournament) await restoreCouples(ctx, tournament, snapshotPlayers);
+  const snapPlayers = new Map(snapshotPlayers.map((p) => [playerKey(p), p]));
   const players = await ctx.db
     .query("players")
     .withIndex("by_tournament", (q) => q.eq("tournamentId", tournamentId))
     .collect();
   for (const player of players) {
-    const before = snapPlayers.get(player._id);
+    const before = snapPlayers.get(playerKey(player));
     const target = before
       ? { auctionStatus: before.auctionStatus, teamId: before.teamId, soldPrice: before.soldPrice }
       : { auctionStatus: "pending" as const, teamId: undefined, soldPrice: undefined };
@@ -264,6 +275,20 @@ async function applySnapshot(
     }
   }
 
+  const currentIds = new Map(players.map((p) => [playerKey(p), p._id]));
+  missing.sales = snapshotPlayers
+    .filter((p) => p.auctionStatus === "sold" && !currentIds.has(playerKey(p)))
+    .map((p) => p.name);
+  // A snapshot row's id -> that player's row now (unchanged when deleted since).
+  const idsNow = new Map<string, Id<"players">>(
+    snapshotPlayers.map((p) => [p._id, currentIds.get(playerKey(p)) ?? p._id]),
+  );
+  const idNow = (id: Id<"players">) => idsNow.get(id) ?? id;
+  const withPlayerNow = (row: SnapshotRow) => {
+    const fields = withoutSystemFields(row) as { playerId: Id<"players"> };
+    return { ...fields, playerId: idNow(fields.playerId) } as never;
+  };
+
   const byRoom = (table: "liveBids" | "bids" | "auctionEvents", roomId: string) =>
     rows[table].filter((r) => r.auctionRoomId === roomId);
   for (const room of rows.auctionRooms as unknown as Doc<"auctionRooms">[]) {
@@ -273,12 +298,12 @@ async function applySnapshot(
     }
     await ctx.db.patch(room._id, {
       status: roomStatus(room.status),
-      currentPlayerId: room.currentPlayerId,
+      currentPlayerId: room.currentPlayerId && idNow(room.currentPlayerId),
       bidTimerEndsAt: undefined,
       pausedTimeRemaining: room.pausedTimeRemaining,
       auctionPhase: room.auctionPhase,
       roundNumber: room.roundNumber,
-      unsoldQueue: room.unsoldQueue,
+      unsoldQueue: room.unsoldQueue?.map(idNow),
       unsoldCursor: room.unsoldCursor,
       unsoldRoundTotal: room.unsoldRoundTotal,
       roundStalled: room.roundStalled,
@@ -300,10 +325,12 @@ async function applySnapshot(
         .filter((r) => r.status === "pending")
         .map((r) => ctx.db.patch(r._id, { status: "superseded" as const, reason: "Snapshot restored" })),
     ]);
-    for (const row of byRoom("liveBids", room._id)) await ctx.db.insert("liveBids", withoutSystemFields(row) as never);
-    for (const row of byRoom("bids", room._id)) await ctx.db.insert("bids", withoutSystemFields(row) as never);
+    for (const row of byRoom("liveBids", room._id)) await ctx.db.insert("liveBids", withPlayerNow(row));
+    for (const row of byRoom("bids", room._id)) await ctx.db.insert("bids", withPlayerNow(row));
     for (const row of byRoom("auctionEvents", room._id)) {
-      await ctx.db.insert("auctionEvents", withoutSystemFields(row) as never);
+      const event = withoutSystemFields(row) as { data?: { playerId?: Id<"players"> } };
+      const data = event.data?.playerId ? { ...event.data, playerId: idNow(event.data.playerId) } : event.data;
+      await ctx.db.insert("auctionEvents", { ...event, data } as never);
     }
   }
 
@@ -367,6 +394,8 @@ export const startRehearsal = mutation({
     if (room.status !== "waiting") {
       throw new ConvexError("A rehearsal can only start in a room that hasn't started. Restart the auction first.");
     }
+    const solosLeft = unmergedSolosMessage(await loadUnmergedSolos(ctx, room.tournamentId));
+    if (solosLeft) throw new ConvexError(solosLeft);
     const snapshotId = await takeSnapshot(ctx, room.tournamentId, "before rehearsal", owner._id);
     await goLive(ctx, room);
     await ctx.db.patch(room._id, { rehearsal: true, rehearsalSnapshotId: snapshotId });

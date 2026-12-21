@@ -36,7 +36,8 @@ import { toPublicPlayer } from "./projections";
 import { allSquadsFull, chooseNext, shuffleInPlace } from "./rounds";
 import { withIdempotency } from "./idempotency";
 import { takeSnapshot } from "./snapshots";
-import { completeAuction, goLive, loadRoomForStaff } from "./auctionLifecycle";
+import { completeAuction, goLive, loadRoomForStaff, loadUnmergedSolos } from "./auctionLifecycle";
+import { unmergedSolosMessage } from "./coupleEntries";
 import { assertFitsOneTransaction, inChunks } from "./batch";
 import { enqueueSoldNotification } from "./notifications";
 import { confirmsTournamentName } from "./validation";
@@ -121,6 +122,8 @@ export const startAuction = mutation({
 
     // The state the auction starts from, so the day can always be rewound.
     if (auctionRoom.status === "waiting") {
+      const solosLeft = unmergedSolosMessage(await loadUnmergedSolos(ctx, auctionRoom.tournamentId));
+      if (solosLeft) return { success: false, reason: solosLeft };
       await takeSnapshot(ctx, auctionRoom.tournamentId, "before start_auction", admin._id);
     }
     await goLive(ctx, auctionRoom);
@@ -808,6 +811,8 @@ export const markPlayerFinalUnsold = mutation({
  * Pick and start the next player from the pending pool (random selection).
  * Falls back to unsold players if no pending players remain.
  * Marks the auction/tournament as completed when all squads are full or no players are left.
+ * Couple tournaments: solos nobody merged are never drawn, and the auction
+ * doesn't complete while any are left, so nobody is dropped silently.
  */
 export const startNextPlayer = mutation({
   args: {
@@ -848,16 +853,23 @@ export const startNextPlayer = mutation({
         )
         .collect();
 
+    const finish = async (reason: string) => {
+      const solosLeft = unmergedSolosMessage(await loadUnmergedSolos(ctx, auctionRoom.tournamentId));
+      if (solosLeft) return { success: false, completed: false, reason: solosLeft };
+      return await completeAuction(ctx, auctionRoom, { user: admin, reason });
+    };
+
     if (allSquadsFull(teams.map((t) => t._id), (await byStatus("sold")).map((p) => p.teamId), tournament.settings.maxPlayersPerTeam)) {
-      return await completeAuction(ctx, auctionRoom, { user: admin, reason: "all squads full" });
+      return await finish("all squads full");
     }
 
     // Team captains are pre-assigned and must never be put up for auction.
     const captainPlayerIds = captainIdsOf(teams);
-    const notCaptain = (p: Doc<"players">) => !captainPlayerIds.has(p._id);
-    const pending = (await byStatus("pending")).filter(notCaptain);
+    const couplesOnly = tournament.settings.format === "couple";
+    const canBeDrawn = (p: Doc<"players">) => !captainPlayerIds.has(p._id) && (!couplesOnly || !!p.partner);
+    const pending = (await byStatus("pending")).filter(canBeDrawn);
     // The unsold pool is only needed once the main round is over.
-    const unsold = pending.length > 0 ? [] : (await byStatus("unsold")).filter(notCaptain);
+    const unsold = pending.length > 0 ? [] : (await byStatus("unsold")).filter(canBeDrawn);
 
     const decision = chooseNext({
       room: auctionRoom,
@@ -870,7 +882,7 @@ export const startNextPlayer = mutation({
 
     switch (decision.kind) {
       case "complete":
-        return await completeAuction(ctx, auctionRoom, { user: admin, reason: "no players left" });
+        return await finish("no players left");
 
       // Announcements load nobody: every client shows the banner, then the
       // auto-loader calls back in for the first player.
@@ -952,6 +964,7 @@ export const startNextPlayer = mutation({
  *   - "continue": run another unsold round with the same players (reshuffled).
  *   - "finalizeUnsold": mark every remaining unsold player final_unsold and end.
  *   - "end": end the auction, leaving the remaining players as unsold.
+ * In a couple tournament none of them ends it while unmerged solos are left.
  */
 export const resolveStalledRound = mutation({
   args: {
@@ -987,6 +1000,15 @@ export const resolveStalledRound = mutation({
         )
         .collect()
     ).filter((p) => !captainPlayerIds.has(p._id));
+
+    // Unmerged solos (couple tournaments) sit out the next round and block the end.
+    const solos = await loadUnmergedSolos(ctx, auctionRoom.tournamentId);
+    const soloIds = new Set(solos.map((p) => p._id));
+    const nextRoundPlayers = unsoldPlayers.filter((p) => !soloIds.has(p._id));
+    const solosLeft = unmergedSolosMessage(solos);
+    if (solosLeft && (args.action !== "continue" || nextRoundPlayers.length === 0)) {
+      return { success: false, reason: solosLeft };
+    }
 
     const now = Date.now();
 
@@ -1032,10 +1054,10 @@ export const resolveStalledRound = mutation({
     }
 
     // action === "continue": start another unsold round anyway (reshuffled).
-    if (unsoldPlayers.length === 0) {
+    if (nextRoundPlayers.length === 0) {
       return await endAuction();
     }
-    const nextQueue = shuffleInPlace(unsoldPlayers.map((p) => p._id));
+    const nextQueue = shuffleInPlace(nextRoundPlayers.map((p) => p._id));
     const nextRound = (auctionRoom.roundNumber ?? 2) + 1;
     await ctx.db.patch(args.auctionRoomId, {
       auctionPhase: "unsold",
@@ -1970,6 +1992,20 @@ export const getReconciliation = query({
     }
 
     return { ok: issues.length === 0, issues };
+  },
+});
+
+/**
+ * CONSOLE-ONLY: the solos a couple auction is waiting for (loadUnmergedSolos)
+ * and what to do about them. Like getReconciliation, it never reads the room
+ * or bids, so it doesn't re-run on bids and isn't on the viewer hot path.
+ */
+export const getUnmergedSolos = query({
+  args: { tournamentId: v.id("tournaments") },
+  handler: async (ctx, args) => {
+    await requireTournamentRole(ctx, args.tournamentId, RUN_AUCTION);
+    const solos = await loadUnmergedSolos(ctx, args.tournamentId);
+    return { playerIds: solos.map((p) => p._id), message: unmergedSolosMessage(solos) };
   },
 });
 

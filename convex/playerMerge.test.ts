@@ -300,7 +300,8 @@ describe("players.splitCouple", () => {
     };
     expect(strip(await get(t, male))).toEqual(strip(before.male));
     const restored = await get(t, result.partnerId);
-    expect(strip(restored)).toEqual(strip(before.female));
+    // A new row, so it remembers its first id (snapshots find the player by it).
+    expect(strip(restored)).toEqual({ ...strip(before.female), originalId: female });
 
     expect((await get(t, registrationId))?.playerId).toBe(result.partnerId);
     expect((await playersOf(t, tournamentId)).length).toBe(2);
@@ -336,13 +337,65 @@ describe("players.splitCouple", () => {
     expect((await playersOf(t, tournamentId)).length).toBe(1);
   });
 
-  test("removing the partner by editing makes it a plain solo entry: nothing left to split", async () => {
+  test("a merged couple can't be edited to a solo: that would lose the second player", async () => {
     const t = newTest();
-    const { male, female } = await setup(t);
+    const { tournamentId, male, female } = await setup(t);
     await asAdmin(t).mutation(api.players.mergeCouple, { playerId: male, partnerPlayerId: female });
-    await asAdmin(t).mutation(api.players.update, { id: male, name: "Ravi", partner: null, gender: "male" });
-    expect((await get(t, male))?.mergedFrom).toBeUndefined();
-    await expect(asAdmin(t).mutation(api.players.splitCouple, { playerId: male })).rejects.toThrow(/wasn't made by merging/);
+    await expect(
+      asAdmin(t).mutation(api.players.update, { id: male, name: "Ravi", partner: null, gender: "male" }),
+    ).rejects.toThrow(/Split/);
+    expect(await get(t, male)).toMatchObject({ name: "Ravi & Priya", partner: { name: "Priya" } });
+
+    await asAdmin(t).mutation(api.players.splitCouple, { playerId: male });
+    expect((await playersOf(t, tournamentId)).map((p) => p.name).sort()).toEqual(["Priya", "Ravi"]);
+  });
+
+  test("a couple that registered together can still be edited to a solo", async () => {
+    const t = newTest();
+    const { male } = await setup(t);
+    await t.run((ctx) =>
+      ctx.db.patch(male, {
+        gender: undefined,
+        partner: { phoneNumber: "9123456780", role: ["Bowler"], battingBowlingHand: "Left-handed", ranking: 9 },
+      }),
+    );
+    await asAdmin(t).mutation(api.players.update, { id: male, partner: null, gender: "male" });
+    const solo = await get(t, male);
+    expect(solo?.partner).toBeUndefined();
+    expect(solo?.gender).toBe("male");
+  });
+
+  test("solos merge with whatever playing styles they have, and editing and splitting keep them", async () => {
+    const t = newTest();
+    const { male, female, tournamentId } = await setup(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(male, { role: ["Batter", "Bowler"] });
+      await ctx.db.patch(female, { role: ["Batter", "Wicket Keeper"] });
+    });
+    await asAdmin(t).mutation(api.players.mergeCouple, { playerId: male, partnerPlayerId: female });
+    expect(await get(t, male)).toMatchObject({ role: ["Batter", "Bowler"], partner: { role: ["Batter", "Wicket Keeper"] } });
+
+    await asAdmin(t).mutation(api.players.update, {
+      id: male,
+      ranking: 9,
+      partner: { phoneNumber: "9123456780", role: ["Batter", "Wicket Keeper"], battingBowlingHand: "Left-handed", ranking: 9 },
+    });
+    await asAdmin(t).mutation(api.players.splitCouple, { playerId: male });
+    const players = await playersOf(t, tournamentId);
+    expect(players.find((p) => p.name === "Ravi")?.role).toEqual(["Batter", "Bowler"]);
+    expect(players.find((p) => p.name === "Priya")?.role).toEqual(["Batter", "Wicket Keeper"]);
+  });
+
+  test("a couple that registered together still picks one type each", async () => {
+    const t = newTest();
+    const { male } = await setup(t);
+    await expect(
+      asAdmin(t).mutation(api.players.update, {
+        id: male,
+        gender: null,
+        partner: { name: "Forged", phoneNumber: "9123456780", role: ["Wicket Keeper"], battingBowlingHand: "Left-handed", ranking: 9 },
+      }),
+    ).rejects.toThrow(/Choose one type/);
   });
 
   test("editing a merged couple keeps the partner's name, photo and both genders", async () => {

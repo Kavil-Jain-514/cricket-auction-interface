@@ -16,6 +16,7 @@ import { RegistrationDetailsModal } from '@/components/registration/Registration
 import { useTournamentRole } from '@/hooks/useTournamentRole';
 import { getErrorMessage, getRoleDisplay } from '@/lib/utils';
 import { formatRupees } from '@/convex/bidRules';
+import { proofAwaitsCheck } from '@/convex/validation';
 import { buildRegistrationRows, formatAnswer, sortByRegistered, type RegisteredOrder } from '@/lib/registrationsWorkbook';
 import { formatSaleTime } from '@/lib/resultsWorkbook';
 import { CoupleDetails } from '@/components/players/CoupleDetails';
@@ -101,7 +102,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
   const free = fee === 0 && coupleFee === 0 && !(rows ?? []).some((r) => r.status === 'pending_payment' || r.paymentPending);
   const filters = free ? FREE_FILTERS : FILTERS;
   const sorted = useMemo(() => sortByRegistered(rows ?? [], order), [rows, order]);
-  const shown = useMemo(() => sorted.filter((r) => filter === 'all' || r.status === filter), [sorted, filter]);
+  const shown = useMemo(() => sorted.filter((r) => filter === 'all' || r.status === filter || (filter === 'paid' && proofAwaitsCheck(r))), [sorted, filter]);
   // Looked up from the live list so the card follows approve/reject.
   const opened = openId ? (rows ?? []).find((r) => r._id === openId) : undefined;
   const readyCount = (rows ?? []).filter((r) => r.status === 'paid').length;
@@ -250,7 +251,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
                   <button type="button" onClick={() => setOpenId(r._id)} className="font-semibold text-left hover:underline underline-offset-2">{r.name}</button>
                   <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs text-slate-300">{free && r.status === 'paid' ? 'Waiting' : STATUS_LABEL[r.status]}</span>
                   {r.status === 'approved' && r.paymentPending && (
-                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300">Payment pending</span>
+                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300">{proofAwaitsCheck(r) ? 'Check payment screenshot' : 'Payment pending'}</span>
                   )}
                   {r.duplicate && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300">
@@ -266,7 +267,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
                     : [getRoleDisplay(r.role), r.age ? `${r.age} yrs` : '', r.phoneNumber, r.gender ? GENDER_LABEL[r.gender] : '', r.ranking !== undefined ? `Rk ${r.ranking}` : '']
                   ).filter(Boolean).join(' · ')}
                   {r.consentWhatsApp ? ' · WhatsApp OK' : ''}
-                  {!free && r.paymentMethod ? ` · ${PAYMENT_LABEL[r.paymentMethod]}` : ''}
+                  {!free && r.paymentMethod ? ` · ${proofAwaitsCheck(r) ? 'QR screenshot sent' : PAYMENT_LABEL[r.paymentMethod]}` : ''}
                   {!free && r.paymentRef ? ` (${r.paymentRef})` : ''}
                   {r.rejectReason ? ` · ${r.rejectReason}` : ''}
                 </div>
@@ -355,7 +356,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
                 <div className="flex gap-2">
                   {r.paymentPending && (
                     <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => run(r._id, () => markPaid({ registrationId: r._id }), `${r.name}'s fee marked received`)} className="border-green-700 bg-green-900/30 text-green-300 hover:bg-green-800/50 hover:text-white">
-                      Mark paid
+                      {proofAwaitsCheck(r) ? 'Confirm payment' : 'Mark paid'}
                     </Button>
                   )}
                   <Button
@@ -385,7 +386,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
           ))}
           {rows && shown.length === 0 && (
             <li className="p-6 text-center text-sm text-slate-500">
-              {rows.length === 0 ? 'No one has registered yet. Share the form link to get started.' : filter === 'paid' ? 'All caught up: nothing is waiting for approval.' : 'Nothing here.'}
+              {rows.length === 0 ? 'No one has registered yet. Share the form link to get started.' : filter === 'paid' ? 'All caught up: nothing is waiting for review.' : 'Nothing here.'}
             </li>
           )}
           {rows === undefined && <li className="p-6 text-center text-sm text-slate-500">Loading…</li>}
@@ -411,7 +412,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
             </button>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={proofUrl} alt="Payment screenshot" className="max-h-[80dvh] w-full rounded-lg object-contain" />
-            <p className="mt-2 text-center text-xs text-slate-400">Check the amount and payee before approving.</p>
+            <p className="mt-2 text-center text-xs text-slate-400">Check the amount and payee before you approve or confirm the payment.</p>
           </div>
         </div>
       )}

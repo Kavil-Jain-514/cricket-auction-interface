@@ -7,6 +7,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { logAdminAction, requireTournamentRole, type TournamentRole } from "./auth";
 import { syncTournamentAuctionCounts } from "./auctionCounts";
+import { captainIdsOf } from "./bidRules";
 
 /**
  * Load a room and authorize the caller on its tournament, in that order and
@@ -42,6 +43,36 @@ export async function auctionHasStarted(
     .withIndex("by_tournament", (q) => q.eq("tournamentId", tournamentId))
     .collect();
   return rooms.some(roomHasStarted);
+}
+
+/**
+ * Couple tournaments auction couples only: the solo entries still in the pool
+ * (pending or unsold) that nobody merged yet. They block the start, are never
+ * drawn, and keep the auction from finishing (unmergedSolosMessage says what
+ * to do). Captains aren't auctioned, so a solo captain doesn't count. Always
+ * empty for a standard tournament.
+ */
+export async function loadUnmergedSolos(
+  ctx: QueryCtx | MutationCtx,
+  tournamentId: Id<"tournaments">,
+): Promise<Doc<"players">[]> {
+  const tournament = await ctx.db.get(tournamentId);
+  if (tournament?.settings.format !== "couple") return [];
+  const inPool = (status: "pending" | "unsold") =>
+    ctx.db
+      .query("players")
+      .withIndex("by_tournament_status", (q) => q.eq("tournamentId", tournamentId).eq("auctionStatus", status))
+      .collect();
+  const [teams, pending, unsold] = await Promise.all([
+    ctx.db
+      .query("teams")
+      .withIndex("by_tournament", (q) => q.eq("tournamentId", tournamentId))
+      .collect(),
+    inPool("pending"),
+    inPool("unsold"),
+  ]);
+  const captainIds = captainIdsOf(teams);
+  return [...pending, ...unsold].filter((p) => !p.partner && !captainIds.has(p._id));
 }
 
 /** Room live in the main round, tournament active, auction_started event. */

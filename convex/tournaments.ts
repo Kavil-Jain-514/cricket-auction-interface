@@ -754,35 +754,49 @@ export const update = mutation({
         paymentQrUrl,
         format,
       };
+    }
 
-      // Base purse is denormalized onto each team's purse. When it changes,
-      // propagate it so the new value is reflected everywhere in the tournament.
-      // Settings are only editable while the auction isn't running, but sales
-      // can still exist (corrections are allowed in a waiting room), so a new
-      // purse below a team's spend is refused rather than clamped: clamping
-      // would break purseRemaining + purseSpent == basePurse + purseAdjustment.
-      if (args.settings.basePurse !== tournament.settings.basePurse) {
-        const newBasePurse = args.settings.basePurse;
-        const teams = await ctx.db
+    // Base purse is denormalized onto each team's purse. When it changes,
+    // propagate it so the new value is reflected everywhere in the tournament.
+    // Only couple tournaments have per-team purses (teams:setTeamPurses), so
+    // switching to standard puts every team back on the base purse.
+    // Settings are only editable while the auction isn't running, but sales
+    // can still exist (corrections are allowed in a waiting room), so a new
+    // purse below a team's spend is refused rather than clamped: clamping
+    // would break purseRemaining + purseSpent == teamPurseTotal.
+    const newBasePurse = nextSettings?.basePurse ?? tournament.settings.basePurse;
+    const dropOwnPurses = formatChanged && format !== "couple";
+    if (newBasePurse !== tournament.settings.basePurse || dropOwnPurses) {
+      const teams = (
+        await ctx.db
           .query("teams")
           .withIndex("by_tournament", (q) => q.eq("tournamentId", args.id))
-          .collect();
-        const overspent = teams.find(
-          (team) => team.purseSpent > teamPurseTotal(newBasePurse, team),
+          .collect()
+      ).map((team) => {
+        const purse = dropOwnPurses ? undefined : team.purse;
+        return { team, purse, total: teamPurseTotal(newBasePurse, { ...team, purse }) };
+      });
+      const overspent = teams.find(({ team, total }) => team.purseSpent > total);
+      if (overspent) {
+        throw new ConvexError(
+          `${overspent.team.name} has already spent ${formatPrice(overspent.team.purseSpent)}, more than the new purse of ${formatPrice(overspent.total)}. Correct their sales first.`,
         );
-        if (overspent) {
-          throw new ConvexError(
-            `${overspent.name} has already spent ${formatPrice(overspent.purseSpent)}, more than the new purse of ${formatPrice(teamPurseTotal(newBasePurse, overspent))}. Correct their sales first.`,
-          );
+      }
+      for (const { team, purse, total } of teams) {
+        const purseRemaining = total - team.purseSpent;
+        await ctx.db.patch(team._id, { purse, purseRemaining, updatedAt: Date.now() });
+        if (purse !== team.purse) {
+          await logAdminAction(ctx, {
+            userId: admin._id,
+            userEmail: admin.email,
+            action: "set_team_purse",
+            targetType: "team",
+            targetId: team._id,
+            previousData: { purse: team.purse, purseRemaining: team.purseRemaining },
+            newData: { purse: null, purseRemaining, reason: "Switched to a standard tournament" },
+            tournamentId: args.id,
+          });
         }
-        await Promise.all(
-          teams.map((team) =>
-            ctx.db.patch(team._id, {
-              purseRemaining: teamPurseTotal(newBasePurse, team) - team.purseSpent,
-              updatedAt: Date.now(),
-            }),
-          ),
-        );
       }
     }
 

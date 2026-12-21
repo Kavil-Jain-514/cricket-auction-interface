@@ -36,8 +36,14 @@ export function SnapshotsCard({ tournamentId, tournamentName }: { tournamentId: 
       requireTypedText: tournamentName,
     }))) return;
     try {
-      await restore({ snapshotId, confirmName: tournamentName });
+      const { missing } = await restore({ snapshotId, confirmName: tournamentName });
       toast.success('Snapshot restored. Rooms that were live are paused: resume when ready.');
+      if (missing.sales.length > 0) {
+        toast.warning(
+          `${missing.sales.join(', ')} ${missing.sales.length === 1 ? 'was' : 'were'} sold in this snapshot but deleted since, so ${missing.sales.length === 1 ? 'that sale' : 'those sales'} couldn't be restored.`,
+          { duration: 15000 },
+        );
+      }
     } catch (error) {
       toast.error(getErrorMessage(error, 'Could not restore the snapshot'));
     }

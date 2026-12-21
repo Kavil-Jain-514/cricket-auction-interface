@@ -458,6 +458,14 @@ export function qrPaymentOnly(settings: { qrPaymentOnly?: boolean; paymentQrUrl?
 }
 
 /**
+ * An entry approved before paying whose registrant has since uploaded a QR
+ * screenshot: the fee stays pending until a reviewer checks it (markPaid).
+ */
+export function proofAwaitsCheck(r: { status: string; paymentPending?: boolean; paymentMethod?: string; paymentProofUrl?: string }): boolean {
+  return r.status === "approved" && r.paymentPending === true && r.paymentMethod === "qr" && r.paymentProofUrl !== undefined;
+}
+
+/**
  * A player's playing style (standard entries; a couple member picks one type).
  * Batter and Bowler never go together: someone who does both is an
  * All-Rounder. Every other combination, or none, is fine.
@@ -510,7 +518,9 @@ function coupleTypeError(role: readonly string[] | undefined): string | null {
  * couple tournament every entry has a ranking; a couple entry has a partner
  * and one type per member, and a solo entry a gender. A couple records both
  * members' genders (merged from two solo players: any pair) or neither
- * (registered together: male, with a female partner).
+ * (registered together: male, with a female partner). A couple `merged` from
+ * two solo players keeps the playing styles they registered with, any number
+ * of them, Wicket Keeper included.
  * Returns the partner to store, with its phone normalised.
  */
 export function validateEntryFormat(
@@ -522,6 +532,7 @@ export function validateEntryFormat(
     role?: readonly string[];
     phoneNumber?: string;
   },
+  { merged = false }: { merged?: boolean } = {},
 ): { ok: true; partner: Partner | undefined } | { ok: false; error: string } {
   const fail = (error: string) => ({ ok: false as const, error });
   const { gender, ranking, partner } = entry;
@@ -540,7 +551,8 @@ export function validateEntryFormat(
   if ((gender === undefined) !== (partner.gender === undefined)) {
     return fail("A couple records both members' genders or neither: remove the partner to make it a solo entry");
   }
-  const maleError = rankingError(ranking, "Ranking") ?? coupleTypeError(entry.role);
+  const typeError = merged ? () => null : coupleTypeError;
+  const maleError = rankingError(ranking, "Ranking") ?? typeError(entry.role);
   if (maleError) return fail(maleError);
 
   const male = normalizePhone(entry.phoneNumber);
@@ -553,7 +565,7 @@ export function validateEntryFormat(
     errors[0]?.message ??
     (phoneNumber === undefined ? "Phone number is required" : null) ??
     (male.ok && phoneNumber === male.phone ? "Use a different phone number from the other member" : null) ??
-    coupleTypeError(partner.role) ??
+    typeError(partner.role) ??
     rankingError(partner.ranking, "Ranking");
   if (female) return fail(`${partnerLabel(partner)}: ${female}`);
   return { ok: true, partner: { ...partner, phoneNumber } };
