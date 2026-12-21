@@ -4,6 +4,7 @@ import type { FunctionReturnType } from 'convex/server';
 import { AlertTriangle, ClipboardList, ImageIcon, ReceiptText } from 'lucide-react';
 import { api } from '@/convex/_generated/api';
 import { formatRupees } from '@/convex/bidRules';
+import { proofAwaitsCheck } from '@/convex/validation';
 import { formatAnswer } from '@/lib/registrationsWorkbook';
 import { formatSaleTime } from '@/lib/resultsWorkbook';
 import { PlayerProfileShell } from '@/components/players/PlayerProfileShell';
@@ -86,13 +87,13 @@ export function RegistrationDetailsModal({ registration: r, labels, free, catego
               {r.paymentMethod && (
                 <div>
                   <span className="text-slate-500">Payment</span>
-                  <p className="font-semibold">{PAYMENT_LABEL[r.paymentMethod]}</p>
+                  <p className="font-semibold">{proofAwaitsCheck(r) ? 'QR screenshot sent' : PAYMENT_LABEL[r.paymentMethod]}</p>
                 </div>
               )}
               {r.status === 'approved' && r.paymentPending && (
                 <div>
                   <span className="text-slate-500">Fee status</span>
-                  <p className="font-semibold text-amber-300">Payment pending</p>
+                  <p className="font-semibold text-amber-300">{proofAwaitsCheck(r) ? 'Check payment screenshot' : 'Payment pending'}</p>
                 </div>
               )}
               {r.paymentRef && (

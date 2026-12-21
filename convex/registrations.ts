@@ -14,7 +14,7 @@ import { consumeShardedRateLimit } from "./shardedRateLimit";
 import { logAdminAction, OWNER_ONLY, REVIEW_REGISTRATIONS, requireTournamentRole } from "./auth";
 import { syncTournamentAuctionCounts } from "./auctionCounts";
 import { insertValidatedPlayer } from "./players";
-import { normalizePhone, playingStyleError, qrPaymentOnly, registrationFeeFor, validateEntryFormat, validatePlayerFields } from "./validation";
+import { normalizePhone, playingStyleError, proofAwaitsCheck, qrPaymentOnly, registrationFeeFor, validateEntryFormat, validatePlayerFields } from "./validation";
 import { cloudinarySignature } from "./cloudinarySignature";
 import { cloudinaryPublicId, isOurUpload, ourCloudName } from "./uploads";
 import {
@@ -427,6 +427,11 @@ function owesFee(registration: Doc<"registrations">): boolean {
   return registration.status === "pending_payment" || (registration.status === "approved" && registration.paymentPending === true);
 }
 
+/** The registrant has something to pay: owes the fee and no screenshot is waiting for a reviewer. */
+function canPay(registration: Doc<"registrations">): boolean {
+  return owesFee(registration) && !proofAwaitsCheck(registration);
+}
+
 /** Fields that record the fee as received; an approved entry stays approved. */
 function paidPatch(registration: Doc<"registrations">) {
   return registration.status === "approved" ? { paymentPending: undefined } : { status: "paid" as const };
@@ -437,7 +442,7 @@ export const recordOrder = mutation({
   handler: async (ctx, args) => {
     const registration = await ctx.db.get(args.registrationId);
     if (!registration) throw new ConvexError("Registration not found");
-    if (!owesFee(registration)) throw new ConvexError("Nothing to pay for this registration");
+    if (!canPay(registration)) throw new ConvexError("Nothing to pay for this registration");
     if (args.amount !== registration.fee * 100) throw new ConvexError(`Wrong amount: expected ${registration.fee * 100} paise`);
     const existing = await ctx.db
       .query("registrationOrders")
@@ -510,14 +515,15 @@ export const applyRegistrationPayment = internalMutation({
  * The registrant paid by scanning the tournament's QR and uploads the
  * screenshot. Public (registrants are anonymous): it only moves an unpaid
  * registration to review, and the owner checks the screenshot before
- * approving.
+ * approving. An entry approved before paying keeps paymentPending until a
+ * reviewer has checked the screenshot (markPaid).
  */
 export const submitPaymentProof = mutation({
   args: { registrationId: v.id("registrations"), proofUrl: v.string() },
   handler: async (ctx, args) => {
     const registration = await ctx.db.get(args.registrationId);
     if (!registration) throw new ConvexError("Registration not found");
-    if (!owesFee(registration)) throw new ConvexError("Nothing to pay for this registration");
+    if (!canPay(registration)) throw new ConvexError("Nothing to pay for this registration");
     const tournament = await ctx.db.get(registration.tournamentId);
     if (!tournament?.settings.paymentQrUrl) throw new ConvexError("This tournament has no payment QR. Pay the organiser directly.");
     if (!isUploadedImage(args.proofUrl)) throw new ConvexError("Upload the payment screenshot with the form's upload button");
@@ -527,7 +533,11 @@ export const submitPaymentProof = mutation({
       registration.tournamentId,
       "Upload the payment screenshot again with the form's upload button",
     );
-    await ctx.db.patch(args.registrationId, { ...paidPatch(registration), paymentMethod: "qr", paymentProofUrl: args.proofUrl });
+    await ctx.db.patch(args.registrationId, {
+      ...(registration.status === "approved" ? {} : { status: "paid" as const }),
+      paymentMethod: "qr",
+      paymentProofUrl: args.proofUrl,
+    });
     return { success: true };
   },
 });
@@ -542,7 +552,7 @@ export const chooseOfflinePayment = mutation({
   handler: async (ctx, args) => {
     const registration = await ctx.db.get(args.registrationId);
     if (!registration) throw new ConvexError("Registration not found");
-    if (!owesFee(registration)) throw new ConvexError("Nothing to pay for this registration");
+    if (!canPay(registration)) throw new ConvexError("Nothing to pay for this registration");
     const tournament = await ctx.db.get(registration.tournamentId);
     if (tournament && qrPaymentOnly(tournament.settings)) {
       throw new ConvexError("This tournament takes the fee by its payment QR only. Scan it and upload the screenshot.");
@@ -553,7 +563,8 @@ export const chooseOfflinePayment = mutation({
 });
 
 /**
- * The fee was received in person. Owners and registration admins; audited.
+ * The fee was received in person, or by QR when a screenshot is waiting to be
+ * checked (proofAwaitsCheck). Owners and registration admins; audited.
  * An entry approved before paying stays approved; its paymentPending clears.
  */
 export const markPaid = mutation({
@@ -563,7 +574,8 @@ export const markPaid = mutation({
     if (!registration) throw new ConvexError("Registration not found");
     const admin = await requireTournamentRole(ctx, registration.tournamentId, REVIEW_REGISTRATIONS);
     if (!owesFee(registration)) throw new ConvexError("Already paid");
-    await ctx.db.patch(args.registrationId, { ...paidPatch(registration), paymentMethod: "offline" });
+    const paymentMethod = proofAwaitsCheck(registration) ? ("qr" as const) : ("offline" as const);
+    await ctx.db.patch(args.registrationId, { ...paidPatch(registration), paymentMethod });
     await logAdminAction(ctx, {
       userId: admin._id,
       userEmail: admin.email,
@@ -571,7 +583,7 @@ export const markPaid = mutation({
       targetType: "registration",
       targetId: args.registrationId,
       previousData: { status: registration.status, paymentPending: registration.paymentPending },
-      newData: { status: registration.status === "approved" ? "approved" : "paid", paymentMethod: "offline", fee: registration.fee },
+      newData: { status: registration.status === "approved" ? "approved" : "paid", paymentMethod, fee: registration.fee },
       tournamentId: registration.tournamentId,
     });
     return { success: true };
@@ -650,7 +662,8 @@ export const list = query({
 });
 
 /**
- * Counts for the tournament page's Registrations button: ready to review,
+ * Counts for the tournament page's Registrations button: ready to review
+ * (including payment screenshots to check on approved entries),
  * waiting for payment, and the current fee (0 = free). Reviewers only.
  */
 export const summary = query({
@@ -663,7 +676,7 @@ export const summary = query({
     for await (const r of ctx.db
       .query("registrations")
       .withIndex("by_tournament", (q) => q.eq("tournamentId", args.tournamentId))) {
-      if (r.status === "paid") ready++;
+      if (r.status === "paid" || proofAwaitsCheck(r)) ready++;
       else if (r.status === "pending_payment") awaitingPayment++;
     }
     return {
@@ -887,7 +900,8 @@ export const unapprove = mutation({
       await ctx.db.delete(player._id);
     }
 
-    const status = registration.paymentPending ? "pending_payment" : "paid";
+    // A screenshot waiting to be checked is reviewed before approval instead.
+    const status = canPay(registration) ? "pending_payment" : "paid";
     await ctx.db.patch(registration._id, { status, playerId: undefined, paymentPending: undefined, reviewedAt: undefined });
     if (player) await syncTournamentAuctionCounts(ctx, registration.tournamentId);
     await logAdminAction(ctx, {
@@ -951,7 +965,7 @@ export const getPaymentInfo = query({
       .take(MAX_ORDERS_PER_REGISTRATION);
     return {
       // Approved before paying still pays like an unpaid entry.
-      status: owesFee(registration) ? ("pending_payment" as const) : registration.status,
+      status: canPay(registration) ? ("pending_payment" as const) : registration.status,
       fee: registration.fee,
       ordersLeft: Math.max(0, MAX_ORDERS_PER_REGISTRATION - orders.length),
       tournamentId: registration.tournamentId,
