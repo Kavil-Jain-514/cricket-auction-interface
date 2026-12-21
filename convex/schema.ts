@@ -295,7 +295,8 @@ export default defineSchema({
     // entries rejected before this existed: unreject infers it.
     statusBeforeReject: v.optional(v.union(v.literal("pending_payment"), v.literal("paid"))),
     // Approved before the fee was received (offline, or the registrant skipped
-    // paying). Cleared when it is paid (markPaid, Razorpay or QR).
+    // paying). Cleared when it is paid (markPaid or Razorpay). A QR screenshot
+    // doesn't clear it: a reviewer checks it first (proofAwaitsCheck).
     paymentPending: v.optional(v.boolean()),
     playerId: v.optional(v.id("players")),
     // Answers to the organiser's own questions, with the form version they

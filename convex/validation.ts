@@ -458,6 +458,14 @@ export function qrPaymentOnly(settings: { qrPaymentOnly?: boolean; paymentQrUrl?
 }
 
 /**
+ * An entry approved before paying whose registrant has since uploaded a QR
+ * screenshot: the fee stays pending until a reviewer checks it (markPaid).
+ */
+export function proofAwaitsCheck(r: { status: string; paymentPending?: boolean; paymentMethod?: string; paymentProofUrl?: string }): boolean {
+  return r.status === "approved" && r.paymentPending === true && r.paymentMethod === "qr" && r.paymentProofUrl !== undefined;
+}
+
+/**
  * A player's playing style (standard entries; a couple member picks one type).
  * Batter and Bowler never go together: someone who does both is an
  * All-Rounder. Every other combination, or none, is fine.

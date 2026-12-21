@@ -1252,7 +1252,7 @@ describe("approve before payment, unapprove, unreject", () => {
     expect(logs.map((l) => l.action)).toContain("mark_registration_paid");
   });
 
-  test("an approved-but-unpaid entry can still pay online or by QR; that clears the flag", async () => {
+  test("an approved-but-unpaid entry can still pay online, which clears the flag, or by QR, which waits for a reviewer", async () => {
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t, { registrationFee: 300, paymentQrUrl: QR });
     const online = await submitUnpaid(t, tournamentId);
@@ -1272,9 +1272,62 @@ describe("approve before payment, unapprove, unreject", () => {
     await t.mutation(api.registrations.submitPaymentProof, { registrationId: byQr, proofUrl: PROOF });
     const r2 = await reg(t, byQr);
     expect(r2).toMatchObject({ status: "approved", paymentMethod: "qr", paymentProofUrl: PROOF });
-    expect(r2.paymentPending).toBeUndefined();
+    // Only a reviewer who has seen the screenshot clears it.
+    expect(r2.paymentPending).toBe(true);
     const due = await asOwner.query(api.registrations.listRefundsDue, { tournamentId });
     expect(due).toHaveLength(0);
+  });
+
+  /** Approved before paying, then a QR screenshot uploaded. */
+  const approvedWithProof = async (t: ReturnType<typeof convexTest>) => {
+    const { tournamentId } = await setup(t, { registrationFee: 300, paymentQrUrl: QR });
+    const id = await submitUnpaid(t, tournamentId);
+    await t.withIdentity(OWNER).mutation(api.registrations.approve, { registrationId: id });
+    return { tournamentId, id };
+  };
+
+  test("a screenshot after approval counts as waiting for review until it is confirmed as a QR payment", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId, id } = await approvedWithProof(t);
+    const asOwner = t.withIdentity(OWNER);
+    expect(await asOwner.query(api.registrations.summary, { tournamentId })).toMatchObject({ ready: 0 });
+    await t.mutation(api.registrations.submitPaymentProof, { registrationId: id, proofUrl: PROOF });
+    expect(await asOwner.query(api.registrations.summary, { tournamentId })).toMatchObject({ ready: 1 });
+
+    await asOwner.mutation(api.registrations.markPaid, { registrationId: id });
+    const r = await reg(t, id);
+    expect(r).toMatchObject({ status: "approved", paymentMethod: "qr", paymentProofUrl: PROOF });
+    expect(r.paymentPending).toBeUndefined();
+    expect(await asOwner.query(api.registrations.summary, { tournamentId })).toMatchObject({ ready: 0 });
+    const log = (await t.run((ctx) => ctx.db.query("auditLogs").collect())).find((l) => l.action === "mark_registration_paid");
+    expect(log?.newData).toMatchObject({ paymentMethod: "qr" });
+  });
+
+  test("while it waits, the registrant can't pay again or replace it, but a checkout already paid still counts", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId, id } = await approvedWithProof(t);
+    await t.mutation(api.registrations.recordOrder, { registrationId: id, razorpayOrderId: "o1", amount: 30_000 });
+    await t.mutation(api.registrations.submitPaymentProof, { registrationId: id, proofUrl: PROOF });
+
+    expect(await t.query(api.registrations.getPaymentInfo, { registrationId: id })).toMatchObject({ status: "approved" });
+    await expect(t.mutation(api.registrations.recordOrder, { registrationId: id, razorpayOrderId: "o2", amount: 30_000 })).rejects.toThrow(/Nothing to pay/);
+    await expect(t.mutation(api.registrations.submitPaymentProof, { registrationId: id, proofUrl: PROOF })).rejects.toThrow(/Nothing to pay/);
+    await expect(t.mutation(api.registrations.chooseOfflinePayment, { registrationId: id })).rejects.toThrow(/Nothing to pay/);
+    expect(await reg(t, id)).toMatchObject({ paymentMethod: "qr", paymentPending: true });
+
+    await paid(t, "o1", "pay_1", 30_000, id);
+    const r = await reg(t, id);
+    expect(r).toMatchObject({ status: "approved", paymentMethod: "razorpay", paymentRef: "pay_1" });
+    expect(r.paymentPending).toBeUndefined();
+    expect(await t.withIdentity(OWNER).query(api.registrations.listRefundsDue, { tournamentId })).toHaveLength(0);
+  });
+
+  test("unapprove with a screenshot waiting goes back to Ready for review, like any QR payment", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await approvedWithProof(t);
+    await t.mutation(api.registrations.submitPaymentProof, { registrationId: id, proofUrl: PROOF });
+    await t.withIdentity(OWNER).mutation(api.registrations.unapprove, { registrationId: id });
+    expect(await reg(t, id)).toMatchObject({ status: "paid", paymentMethod: "qr", paymentProofUrl: PROOF });
   });
 
   test("unapprove removes the player and returns the entry to review: paid to ready, unpaid to awaiting payment", async () => {
