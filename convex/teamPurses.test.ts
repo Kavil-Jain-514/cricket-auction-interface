@@ -224,3 +224,57 @@ describe("a team's own purse elsewhere", () => {
     expect(await get(t, teamA)).toMatchObject({ purse: 1_500_000, purseSpent: 0, purseRemaining: 1_500_000 });
   });
 });
+
+describe("switching a couple tournament to standard", () => {
+  /** Team A on its own ₹15L purse with a ₹50k penalty, nobody entered yet (the type is fixed after that). */
+  async function setupNoEntries(t: ReturnType<typeof convexTest>) {
+    const fx = await setup(t);
+    await t.run(async (ctx) => {
+      for (const p of await ctx.db.query("players").collect()) await ctx.db.delete(p._id);
+      await ctx.db.patch(fx.teamA, { purseSpent: 0, purseRemaining: SETTINGS.basePurse });
+    });
+    const as = t.withIdentity(ADMIN_IDENTITY);
+    await as.mutation(api.teams.setTeamPurses, { tournamentId: fx.tournamentId, purses: [{ teamId: fx.teamA, purse: 1_500_000 }] });
+    await as.mutation(api.admin.adjustTeamPurse, { teamId: fx.teamA, amount: -50_000, reason: "Penalty" });
+    return { ...fx, as };
+  }
+
+  test("puts every team back on the base purse, keeps adjustments, and logs it", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId, teamA, teamB, as } = await setupNoEntries(t);
+    await as.mutation(api.tournaments.update, { id: tournamentId, settings: { ...SETTINGS, format: "standard" } });
+
+    const a = await get(t, teamA);
+    expect(a?.purse).toBeUndefined();
+    expect(a).toMatchObject({ purseSpent: 0, purseRemaining: 950_000, purseAdjustment: -50_000 });
+    expect(await get(t, teamB)).toMatchObject({ purseRemaining: 1_000_000 });
+    const { issues } = await as.query(api.auctions.getReconciliation, { tournamentId });
+    expect(issues.filter((i) => i.kind === "purse_total")).toEqual([]);
+    const logs = (await t.run((ctx) => ctx.db.query("auditLogs").collect())).filter((l) => l.action === "set_team_purse");
+    expect(logs).toHaveLength(2);
+    expect(logs[1]).toMatchObject({ targetId: teamA, previousData: { purse: 1_500_000 }, newData: { purse: null, purseRemaining: 950_000 } });
+  });
+
+  test("with a new base purse in the same save, teams get the new one", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId, teamA, teamB, as } = await setupNoEntries(t);
+    await as.mutation(api.tournaments.update, { id: tournamentId, settings: { ...SETTINGS, basePurse: 2_000_000, format: "standard" } });
+    expect(await get(t, teamA)).toMatchObject({ purseRemaining: 1_950_000 });
+    expect((await get(t, teamA))?.purse).toBeUndefined();
+    expect(await get(t, teamB)).toMatchObject({ purseRemaining: 2_000_000 });
+  });
+
+  test("restoring a snapshot from before the switch doesn't bring a team's own purse back", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId, teamA, as } = await setupNoEntries(t);
+    const auctionRoomId = await as.mutation(api.auctions.createAuctionRoom, { tournamentId, name: "Room" });
+    await as.mutation(api.auctions.restartAuction, { auctionRoomId, confirmName: "Couple Cup" });
+    await as.mutation(api.tournaments.update, { id: tournamentId, settings: { ...SETTINGS, format: "standard" } });
+    const [snap] = await t.run((ctx) => ctx.db.query("tournamentSnapshots").collect());
+
+    await as.mutation(api.snapshots.restoreSnapshot, { snapshotId: snap._id, confirmName: "Couple Cup" });
+    expect((await get(t, teamA))?.purse).toBeUndefined();
+    const { issues } = await as.query(api.auctions.getReconciliation, { tournamentId });
+    expect(issues.filter((i) => i.kind === "purse_total")).toEqual([]);
+  });
+});

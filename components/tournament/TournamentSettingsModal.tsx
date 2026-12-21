@@ -318,7 +318,9 @@ export function TournamentSettingsModal({
             hint={
               formatLocked
                 ? "Can't change: this tournament already has players or registrations."
-                : 'Couple: pairs register together and are auctioned as one player.'
+                : currentSettings.settings.format === 'couple' && !couple
+                  ? 'Teams with their own purse go back to the base purse when you save.'
+                  : 'Couple: pairs register together and are auctioned as one player.'
             }
             className="mt-3"
           >
