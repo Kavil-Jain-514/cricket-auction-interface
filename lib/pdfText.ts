@@ -3,9 +3,11 @@
  * character (an emoji such as ❤️ between a couple's names, say) prints as
  * junk and makes jsPDF spread the letters of the whole string apart.
  * This keeps what the font can draw: typographic punctuation becomes ASCII,
- * accents outside Latin-1 are stripped (Ś → S), and anything else (emoji,
- * other scripts) is removed, with the spaces tidied up after.
+ * accents outside Latin-1 are stripped (Ś → S), names in Indian scripts are
+ * written in Latin letters (राहुल → Rahul, lib/indicLatin.ts), and anything
+ * else (emoji, other scripts) is removed, with the spaces tidied up after.
  */
+import { indicToLatin } from "./indicLatin";
 
 const PUNCTUATION: Record<string, string> = {
   "‘": "'", "’": "'", "‚": "'", "′": "'",
@@ -19,7 +21,7 @@ const isDrawable = (code: number) => (code >= 0x20 && code <= 0x7e) || (code >= 
 export function pdfSafeText(text: string | null | undefined): string {
   if (!text) return "";
   let out = "";
-  for (const ch of text.normalize("NFC")) {
+  for (const ch of indicToLatin(text).normalize("NFC")) {
     const mapped = PUNCTUATION[ch];
     if (mapped !== undefined) {
       out += mapped;

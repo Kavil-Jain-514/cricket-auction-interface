@@ -21,7 +21,12 @@ describe("pdfSafeText", () => {
 
   it("strips accents the font cannot draw and drops other scripts", () => {
     expect(pdfSafeText("Śiva Ākash")).toBe("Siva Akash");
-    expect(pdfSafeText("राहुल Sharma")).toBe("Sharma");
+    expect(pdfSafeText("Ли Wei 李")).toBe("Wei");
+  });
+
+  it("writes Hindi and Gujarati names in Latin letters instead of leaving them blank", () => {
+    expect(pdfSafeText("राहुल Sharma")).toBe("Rahul Sharma");
+    expect(pdfSafeText("અમિત ❤️ કાજલ")).toBe("Amit Kajal");
   });
 
   it("passes through empty and missing values", () => {
