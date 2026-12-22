@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Barlow_Condensed, Inter } from "next/font/google";
 import "./globals.css";
+import { SITE_URL } from "@/lib/marketing/content";
 
 const inter = Inter({
   subsets: ['latin'],
@@ -21,7 +22,7 @@ const display = Barlow_Condensed({
 // pages in app/(marketing) are static and must not ship those bundles.
 // No canonical here: a root canonical would be inherited by every page.
 export const metadata: Metadata = {
-  metadataBase: new URL('https://bid11pro.kaviljain.com'),
+  metadataBase: new URL(SITE_URL),
   title: {
     default: 'Bid11Pro - Cricket Auction Software for IPL-Style Player Auctions',
     template: '%s | Bid11Pro',

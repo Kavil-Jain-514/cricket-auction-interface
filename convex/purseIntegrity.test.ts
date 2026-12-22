@@ -127,7 +127,7 @@ describe("snapshot restore keeps every purse consistent (DATA-001)", () => {
     await asAdmin.mutation(api.admin.updatePlayerStatus, { playerId, newStatus: "sold", teamId: teamA, soldPrice: 200_000 });
     const snapshotId = await t.run((ctx) => takeSnapshot(ctx, tournamentId, "test", adminId));
 
-    await asAdmin.mutation(api.players.deleteAllByTournament, { tournamentId, includesSold: true });
+    await asAdmin.mutation(api.players.deleteAllByTournament, { tournamentId, includesSold: true, confirmName: "Purse Cup" });
     await asAdmin.mutation(api.snapshots.restoreSnapshot, { snapshotId, confirmName: "Purse Cup" });
 
     expect(await t.run((ctx) => ctx.db.get(teamA))).toMatchObject({ purseSpent: 0, purseRemaining: 1_000_000 });

@@ -4,8 +4,8 @@
 // Photos are loaded at print quality (about 350 dpi at the size drawn).
 import { jsPDF } from "jspdf";
 import { toast } from "sonner";
-import { drawFooters, drawLogoTile, initials, textOn } from "@/lib/generateTeamSheetPdf";
-import { hexToRgb } from "@/lib/generateTeamPdf";
+import { drawFooters, drawLogoTile, initials } from "@/lib/generateTeamSheetPdf";
+import { hexToRgb, textOn } from "@/lib/pdfColour";
 import { fitTitleLines, truncateToWidth } from "@/lib/pdfBranding";
 import { loadPdfImage, mapWithConcurrency, pdfImageFormat } from "@/lib/pdfImages";
 import { pdfSafeText } from "@/lib/pdfText";
@@ -35,7 +35,7 @@ export interface TeamPhotosTeam {
 
 function drawBand(doc: jsPDF, team: TeamPhotosTeam, logo: string | null, tournamentName: string, pageLabel: string, width: number) {
   const colour = hexToRgb(team.colorPrimary);
-  doc.setFillColor(colour.r, colour.g, colour.b);
+  doc.setFillColor(...colour);
   doc.roundedRect(MARGIN, TOP, width, BAND_H, 3, 3, "F");
   let x = MARGIN + 6;
   if (logo) {

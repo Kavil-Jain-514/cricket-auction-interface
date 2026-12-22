@@ -156,12 +156,59 @@ describe("deleteAllByTournament keeps the purses right (P1-4)", () => {
     const asAdmin = t.withIdentity(ADMIN_IDENTITY);
     const { tournamentId, teams } = await setup(t);
     await soldPlayer(t, tournamentId, teams[0]);
+    await pauseRooms(t, tournamentId);
 
-    await asAdmin.mutation(api.players.deleteAllByTournament, { tournamentId, includesSold: true });
+    await asAdmin.mutation(api.players.deleteAllByTournament, { tournamentId, includesSold: true, confirmName: "Money Cup" });
 
     expect(await t.run((ctx) => ctx.db.get(teams[0]))).toMatchObject({ purseRemaining: BASE_PURSE, purseSpent: 0 });
     const rec = await asAdmin.query(api.auctions.getReconciliation, { tournamentId });
     expect(rec.issues.filter((i) => i.kind !== "status_counts")).toEqual([]);
+  });
+});
+
+const pauseRooms = (t: ReturnType<typeof convexTest>, tournamentId: Id<"tournaments">) =>
+  t.run(async (ctx) => {
+    for (const room of await ctx.db.query("auctionRooms").collect()) {
+      if (room.tournamentId === tournamentId) await ctx.db.patch(room._id, { status: "paused" });
+    }
+  });
+
+describe("deleteAllByTournament is a destructive action (AUDIT 2026-12 F-07)", () => {
+  test("refused while a room is live, and without the typed tournament name", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const { tournamentId } = await setup(t);
+    const count = async () => (await t.run((ctx) => ctx.db.query("players").collect())).length;
+    const before = await count();
+
+    await expect(
+      asAdmin.mutation(api.players.deleteAllByTournament, { tournamentId, confirmName: "Money Cup" }),
+    ).rejects.toThrow(/Pause the auction/);
+    await pauseRooms(t, tournamentId);
+    await expect(
+      asAdmin.mutation(api.players.deleteAllByTournament, { tournamentId, confirmName: "Other Cup" }),
+    ).rejects.toThrow(/Type the tournament name \(Money Cup\)/);
+    expect(await count()).toBe(before);
+  });
+
+  test("takes a snapshot first that holds every deleted player", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const { tournamentId, teams } = await setup(t);
+    await soldPlayer(t, tournamentId, teams[0]);
+    await pauseRooms(t, tournamentId);
+    const before = (await t.run((ctx) => ctx.db.query("players").collect())).map((p) => p._id).sort();
+
+    const result = await asAdmin.mutation(api.players.deleteAllByTournament, { tournamentId, includesSold: true, confirmName: " money cup " });
+    expect(result.deletedCount).toBe(before.length);
+
+    const snapshots = await asAdmin.query(api.snapshots.listForTournament, { tournamentId });
+    const snapshot = snapshots.find((s) => s.reason === "before delete_all_players");
+    expect(snapshot).toBeDefined();
+    const rows = await asAdmin.query(api.snapshots.getSnapshotData, { snapshotId: snapshot!._id });
+    expect(rows.players.map((p) => p._id).sort()).toEqual(before);
+    const log = (await t.run((ctx) => ctx.db.query("auditLogs").collect())).find((l) => l.action === "delete_all_players");
+    expect(log?.newData).toMatchObject({ snapshotId: snapshot!._id });
   });
 });
 

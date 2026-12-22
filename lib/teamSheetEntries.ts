@@ -7,6 +7,7 @@
 // - a couple merged from two solo players (players:mergeCouple, its partner
 //   has a name) is one entry with two people, each with their own photo.
 import { coupleMemberGenders, coupleMemberNames } from "@/lib/couple";
+import { isMergedCouple } from "@/convex/coupleEntries";
 
 /** The player fields the sheet reads (players:listByTournament; phones for staff only). */
 export interface SheetSourcePlayer {
@@ -76,14 +77,16 @@ function toEntry(p: SheetSourcePlayer, isCaptain: boolean, couple: boolean): Tea
   if (!partner) {
     return { ...base, kind: "single", people: [{ photoKey: p._id, photoUrl: p.photoUrl, name: p.name, ...details(p) }] };
   }
-  if (partner.name !== undefined) {
-    const first = coupleMemberNames({ name: p.name, partner })?.first ?? p.mergedFrom?.name ?? p.name;
+  const entry = { partner };
+  if (isMergedCouple(entry)) {
+    const merged = entry.partner;
+    const first = coupleMemberNames({ name: p.name, partner: merged })?.first ?? p.mergedFrom?.name ?? p.name;
     return {
       ...base,
       kind: "merged",
       people: [
         { photoKey: p._id, photoUrl: p.photoUrl, name: first, ...details(p) },
-        { photoKey: `${p._id}:partner`, photoUrl: partner.photoUrl, name: partner.name, ...details(partner) },
+        { photoKey: `${p._id}:partner`, photoUrl: merged.photoUrl, name: merged.name, ...details(merged) },
       ],
     };
   }

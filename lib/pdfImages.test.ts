@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { coverCropRect, mapWithConcurrency, pdfImageFormat, pdfImageUrl, logoContentBounds } from "./pdfImages";
+import { describe, expect, it, vi } from "vitest";
+import { coverCropRect, loadPdfImage, mapWithConcurrency, pdfImageFormat, pdfImageUrl, logoContentBounds } from "./pdfImages";
 
 describe("pdfImageUrl", () => {
   it("adds a resized JPEG transform to a plain Cloudinary URL", () => {
@@ -138,4 +138,21 @@ describe("logoContentBounds — trims a logo's empty margins", () => {
   it("returns null for a blank image", () => {
     expect(logoContentBounds(image(10, 10, () => null), 10, 10)).toBeNull();
   });
+});
+
+// AUDIT 2026-12 F-10: a PDF image whose request never answers is left out
+// after the timeout instead of stalling the whole PDF.
+describe("loadPdfImage times out", () => {
+  it("returns null when the request never answers", async () => {
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+      }),
+    );
+    try {
+      expect(await loadPdfImage("https://res.cloudinary.com/x/image/upload/v1/a.jpg", { timeoutMs: 20 })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }, 2_000);
 });
