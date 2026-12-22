@@ -4,8 +4,9 @@
 // super-admin overview.
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
+import { webhookNeedsAttention } from "./ops";
 
 const modules = import.meta.glob(["./**/*.{ts,js}", "!./**/*.test.{ts,js}"]);
 
@@ -14,6 +15,28 @@ const ORG = { email: "org@test.com", subject: "org|1" };
 const OWNER = { email: "owner@test.com", subject: "owner|1" };
 const STRANGER = { email: "stranger@test.com", subject: "x|1" };
 const SECRET = "whsec_test";
+
+async function hmacHex(secret: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A signed order.paid for a registration fee order nobody recorded. */
+async function postUnknownRegistrationPayment(t: ReturnType<typeof convexTest>, orderId: string) {
+  const body = JSON.stringify({
+    event: "order.paid",
+    payload: {
+      payment: { entity: { id: `pay_${orderId}`, amount: 20_000, order_id: orderId, status: "captured" } },
+      order: { entity: { id: orderId, amount: 20_000, amount_paid: 20_000, status: "paid", notes: { registrationId: "reg_unknown" } } },
+    },
+  });
+  return await t.fetch("/razorpay/webhook", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Razorpay-Signature": await hmacHex(SECRET, body) },
+    body,
+  });
+}
 
 async function setup(t: ReturnType<typeof convexTest>) {
   return await t.run(async (ctx) => {
@@ -109,6 +132,97 @@ describe("client error reports", () => {
     }
     const errors = await t.run((ctx) => ctx.db.query("clientErrors").collect());
     expect(errors).toHaveLength(30);
+  });
+});
+
+// AUDIT 2026-12 F-16: errors anywhere in the app reach the live-ops panel,
+// not only the auction console's.
+describe("error reports from outside an auction", () => {
+  test("any signed-in user can report one, with the page it happened on; anonymous callers are ignored", async () => {
+    const t = convexTest(schema, modules);
+    await setup(t);
+    await t.withIdentity(STRANGER).mutation(api.ops.reportClientError, {
+      fn: "pdf:playerCards",
+      message: "Failed to fetch",
+      page: "/tournament/abc/players",
+    });
+    await t.mutation(api.ops.reportClientError, { fn: "window", message: "anon", page: "/" });
+
+    const { recentErrors } = await t.withIdentity(SUPER).query(api.ops.liveOverview, {});
+    expect(recentErrors).toHaveLength(1);
+    expect(recentErrors[0]).toMatchObject({
+      fn: "pdf:playerCards",
+      message: "Failed to fetch",
+      page: "/tournament/abc/players",
+      email: STRANGER.email,
+    });
+  });
+
+  test("a deactivated user's reports are ignored, and pages are capped", async () => {
+    const t = convexTest(schema, modules);
+    await setup(t);
+    await t.withIdentity(OWNER).mutation(api.ops.reportClientError, { fn: "f", message: "m", page: `/${"p".repeat(500)}` });
+    await t.run(async (ctx) => {
+      const user = await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", STRANGER.email)).first();
+      await ctx.db.patch(user!._id, { deactivatedAt: 1 });
+    });
+    await t.withIdentity(STRANGER).mutation(api.ops.reportClientError, { fn: "f", message: "m" });
+
+    const errors = await t.run((ctx) => ctx.db.query("clientErrors").collect());
+    expect(errors).toHaveLength(1);
+    expect(errors[0].page!.length).toBeLessThanOrEqual(200);
+  });
+});
+
+// AUDIT 2026-12 F-16: a payment Razorpay took that we didn't apply is listed
+// until a super-admin marks it handled, instead of scrolling out of the log.
+describe("payments needing attention", () => {
+  test("which webhook outcomes need someone to look", () => {
+    expect(webhookNeedsAttention("not applied: unknown order")).toBe(true);
+    expect(webhookNeedsAttention("not applied: amount mismatch")).toBe(true);
+    expect(webhookNeedsAttention("not applied: registration is rejected; refund due")).toBe(true);
+    expect(webhookNeedsAttention("not configured")).toBe(true);
+    // Razorpay retries a payment we already applied: nothing to do.
+    expect(webhookNeedsAttention("not applied: already paid")).toBe(false);
+    expect(webhookNeedsAttention("applied")).toBe(false);
+    expect(webhookNeedsAttention("invalid signature")).toBe(false);
+    expect(webhookNeedsAttention("ignored event")).toBe(false);
+  });
+
+  test("a payment that wasn't applied is listed until a super-admin marks it handled", async () => {
+    const t = convexTest(schema, modules);
+    await setup(t);
+    expect((await postUnknownRegistrationPayment(t, "order_lost")).status).toBe(200);
+
+    const asSuper = t.withIdentity(SUPER);
+    let { paymentsNeedingAttention } = await asSuper.query(api.ops.liveOverview, {});
+    expect(paymentsNeedingAttention).toEqual([
+      expect.objectContaining({ orderId: "order_lost", outcome: "not applied: unknown order" }),
+    ]);
+
+    const [row] = paymentsNeedingAttention;
+    await expect(t.withIdentity(ORG).mutation(api.ops.markWebhookHandled, { webhookEventId: row._id })).rejects.toThrow(
+      /Admin access required/,
+    );
+    await asSuper.mutation(api.ops.markWebhookHandled, { webhookEventId: row._id });
+    ({ paymentsNeedingAttention } = await asSuper.query(api.ops.liveOverview, {}));
+    expect(paymentsNeedingAttention).toEqual([]);
+    // Still in the webhook log, and the handling is audited.
+    expect((await asSuper.query(api.ops.liveOverview, {})).webhooks[0]).toMatchObject({ orderId: "order_lost" });
+    const log = await t.run((ctx) => ctx.db.query("auditLogs").filter((q) => q.eq(q.field("action"), "mark_webhook_handled")).first());
+    expect(log).toMatchObject({ userEmail: SUPER.email, targetId: row._id });
+  });
+
+  test("the daily purge keeps one nobody has handled yet", async () => {
+    const t = convexTest(schema, modules);
+    await setup(t);
+    await postUnknownRegistrationPayment(t, "order_old");
+    await t.fetch("/razorpay/webhook", { method: "POST", headers: { "X-Razorpay-Signature": "bad" }, body: "{}" });
+    vi.advanceTimersByTime(31 * 24 * 60 * 60 * 1000);
+    await t.mutation(internal.ops.purgeOld, {});
+
+    const left = await t.run((ctx) => ctx.db.query("webhookEvents").collect());
+    expect(left.map((w) => w.orderId)).toEqual(["order_old"]);
   });
 });
 

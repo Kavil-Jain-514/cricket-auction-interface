@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useMutation, useQuery } from 'convex/react';
 import { ArrowLeft, Copy, AlertTriangle, FileSpreadsheet, ImageIcon, ListChecks, MessageCircle, RotateCw, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { reportAppError } from '@/lib/errorReports';
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import { Navbar } from '@/components/layout/Navbar';
@@ -121,6 +122,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
       const safeName = (tournament?.name ?? 'tournament').replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '') || 'tournament';
       XLSX.writeFile(workbook, `${safeName}_registrations.xlsx`);
     } catch (error) {
+      reportAppError('xlsx:registrations', error);
       toast.error(getErrorMessage(error, 'Failed to export registrations'));
     }
   };

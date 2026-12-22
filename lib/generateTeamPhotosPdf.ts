@@ -4,6 +4,7 @@
 // Photos are loaded at print quality (about 350 dpi at the size drawn).
 import { jsPDF } from "jspdf";
 import { toast } from "sonner";
+import { reportAppError } from "@/lib/errorReports";
 import { drawFooters, drawLogoTile, initials } from "@/lib/generateTeamSheetPdf";
 import { hexToRgb, textOn } from "@/lib/pdfColour";
 import { fitTitleLines, truncateToWidth } from "@/lib/pdfBranding";
@@ -160,6 +161,7 @@ export async function downloadTeamPhotosPdf({ tournament, teams, players, fileLa
       toast.success("Player photos PDF downloaded", { id: progress });
     }
   } catch (error) {
+    reportAppError("pdf:teamPhotos", error);
     toast.error(getErrorMessage(error, "Failed to generate the player photos PDF"), { id: progress });
   }
 }

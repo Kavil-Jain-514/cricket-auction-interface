@@ -542,22 +542,29 @@ export default defineSchema({
     .index("by_user_room", ["userId", "auctionRoomId"])
     .index("by_lastSeen", ["lastSeen"]),
 
-  // Mutation exceptions seen by consoles and owner paddles (not rule refusals).
+  // Exceptions signed-in users hit (not rule refusals): from consoles and
+  // owner paddles (auctionRoomId), and anywhere else in the app (page).
   clientErrors: defineTable({
     userId: v.id("users"),
-    auctionRoomId: v.id("auctionRooms"),
+    auctionRoomId: v.optional(v.id("auctionRooms")),
+    page: v.optional(v.string()),
     fn: v.string(),
     message: v.string(),
     at: v.number(),
   }).index("by_at", ["at"]),
 
   // Every Razorpay webhook received, with what happened to it.
+  // needsAttention: a payment we didn't apply (ops.webhookNeedsAttention),
+  // listed on the live-ops panel until a super-admin marks it handled.
   webhookEvents: defineTable({
     event: v.string(),
     orderId: v.optional(v.string()),
     outcome: v.string(),
     receivedAt: v.number(),
-  }).index("by_receivedAt", ["receivedAt"]),
+    needsAttention: v.optional(v.boolean()),
+  })
+    .index("by_receivedAt", ["receivedAt"])
+    .index("by_needsAttention", ["needsAttention", "receivedAt"]),
 
   // One per signed registrant upload (registrations:getUploadSignature): the
   // Cloudinary public id the signature allows, so each signature yields one
