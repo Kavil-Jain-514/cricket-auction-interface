@@ -49,7 +49,7 @@ export async function auctionHasStarted(
  * Couple tournaments auction couples only: the solo entries still in the pool
  * (pending or unsold) that nobody merged yet. They block the start, are never
  * drawn, and keep the auction from finishing (unmergedSolosMessage says what
- * to do). Captains aren't auctioned, so a solo captain doesn't count. Always
+ * to do) unless every squad is full, when the completion names them. Captains aren't auctioned, so a solo captain doesn't count. Always
  * empty for a standard tournament.
  */
 export async function loadUnmergedSolos(
@@ -112,8 +112,8 @@ export async function goLive(ctx: MutationCtx, room: Doc<"auctionRooms">) {
 export async function completeAuction(
   ctx: MutationCtx,
   room: Doc<"auctionRooms">,
-  audit?: { user: Doc<"users">; reason: string },
-): Promise<{ success: true; completed: true }> {
+  audit?: { user: Doc<"users">; reason: string; leftOverSolos?: string[] },
+): Promise<{ success: true; completed: true; leftOverSolos?: string[] }> {
   const now = Date.now();
   await Promise.all([
     ctx.db.patch(room._id, {
@@ -133,10 +133,11 @@ export async function completeAuction(
       action: "complete_auction",
       targetType: "auction",
       targetId: room._id,
-      newData: { reason: audit.reason },
+      newData: audit.leftOverSolos ? { reason: audit.reason, leftOverSolos: audit.leftOverSolos } : { reason: audit.reason },
       tournamentId: room.tournamentId,
       auctionRoomId: room._id,
     });
   }
+  if (audit?.leftOverSolos) return { success: true, completed: true, leftOverSolos: audit.leftOverSolos };
   return { success: true, completed: true };
 }

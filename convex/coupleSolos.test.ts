@@ -198,14 +198,38 @@ describe("solos in a live couple auction", () => {
     expect(await asAdmin(t).mutation(api.auctions.startNextPlayer, { auctionRoomId })).toMatchObject({ completed: true });
   });
 
-  test("full squads don't end it either", async () => {
+  // AUDIT 2026-12 F-13: once every squad is full no team can buy a solo, so
+  // they no longer hold the auction open; the completion names them instead.
+  test("full squads end it anyway, naming the solos left in the result and the audit log", async () => {
     const t = newTest();
-    const { auctionRoomId } = await setup(t, {
+    const { auctionRoomId, tournamentId, ids } = await setup(t, {
       maxPlayersPerTeam: 1,
-      entries: [couple("Amit", { auctionStatus: "sold" }), solo("Ravi")],
+      entries: [couple("Amit", { auctionStatus: "sold" }), solo("Ravi"), solo("Arjun", { auctionStatus: "unsold" })],
     });
-    expect(await asAdmin(t).mutation(api.auctions.startNextPlayer, { auctionRoomId })).toMatchObject({ success: false });
-    expect((await roomOf(t, auctionRoomId))?.status).toBe("live");
+    expect(await asAdmin(t).mutation(api.auctions.startNextPlayer, { auctionRoomId })).toMatchObject({
+      success: true,
+      completed: true,
+      leftOverSolos: ["Ravi", "Arjun"],
+    });
+    expect((await roomOf(t, auctionRoomId))?.status).toBe("completed");
+    // Nobody is dropped: they stay as they were for the organiser to sort out.
+    expect((await playerOf(t, ids.Ravi))?.auctionStatus).toBe("pending");
+    expect((await playerOf(t, ids.Arjun))?.auctionStatus).toBe("unsold");
+    const log = await t.run((ctx) =>
+      ctx.db
+        .query("auditLogs")
+        .filter((q) => q.and(q.eq(q.field("tournamentId"), tournamentId), q.eq(q.field("action"), "complete_auction")))
+        .first(),
+    );
+    expect(log?.newData).toEqual({ reason: "all squads full", leftOverSolos: ["Ravi", "Arjun"] });
+  });
+
+  test("without solos, a full-squads finish lists nobody", async () => {
+    const t = newTest();
+    const { auctionRoomId } = await setup(t, { maxPlayersPerTeam: 1, entries: [couple("Amit", { auctionStatus: "sold" })] });
+    const res = await asAdmin(t).mutation(api.auctions.startNextPlayer, { auctionRoomId });
+    expect(res).toMatchObject({ success: true, completed: true });
+    expect(res).not.toHaveProperty("leftOverSolos");
   });
 
   test("a stalled round can't be ended past them, and the message says how to merge an unsold one", async () => {

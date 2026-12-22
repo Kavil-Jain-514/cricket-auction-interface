@@ -853,14 +853,21 @@ export const startNextPlayer = mutation({
         )
         .collect();
 
-    const finish = async (reason: string) => {
-      const solosLeft = unmergedSolosMessage(await loadUnmergedSolos(ctx, auctionRoom.tournamentId));
+    // Unmerged solos keep the auction open while a team could still buy them
+    // once merged. With every squad full nobody can, so they no longer block
+    // the end: the completion names them (result and audit log) instead.
+    const finish = async (reason: string, { squadsFull = false } = {}) => {
+      const solos = await loadUnmergedSolos(ctx, auctionRoom.tournamentId);
+      if (squadsFull && solos.length > 0) {
+        return await completeAuction(ctx, auctionRoom, { user: admin, reason, leftOverSolos: solos.map((p) => p.name) });
+      }
+      const solosLeft = unmergedSolosMessage(solos);
       if (solosLeft) return { success: false, completed: false, reason: solosLeft };
       return await completeAuction(ctx, auctionRoom, { user: admin, reason });
     };
 
     if (allSquadsFull(teams.map((t) => t._id), (await byStatus("sold")).map((p) => p.teamId), tournament.settings.maxPlayersPerTeam)) {
-      return await finish("all squads full");
+      return await finish("all squads full", { squadsFull: true });
     }
 
     // Team captains are pre-assigned and must never be put up for auction.
