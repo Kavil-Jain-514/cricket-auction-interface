@@ -8,6 +8,8 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { syncTournamentAuctionCounts } from "./auctionCounts";
+import { restoreCouples } from "./coupleRows";
+import type { MutationCtx } from "./_generated/server";
 
 const modules = import.meta.glob(["./**/*.{ts,js}", "!./**/*.test.{ts,js}"]);
 const OWNER = { email: "owner@test.com", subject: "owner|1" };
@@ -253,5 +255,130 @@ describe("restoring a snapshot across a merge or split", () => {
     const { missing } = await restore(t, snap);
     expect(missing.sales).toEqual(["Priya"]);
     expect(await t.run((ctx) => ctx.db.get(fx.teamId))).toMatchObject({ purseSpent: 0, purseRemaining: 1_000_000 });
+  });
+});
+
+/** Two more solos, Amit (#n) and Neha (#n+1), pending. */
+async function addPair(t: T, fx: Fx, n: number) {
+  return await t.run(async (ctx) => {
+    const solo = (name: string, playerNumber: number, gender: "male" | "female") =>
+      ctx.db.insert("players", {
+        tournamentId: fx.tournamentId,
+        name,
+        phoneNumber: `98100000${String(playerNumber).padStart(2, "0")}`,
+        role: ["Batter"],
+        battingBowlingHand: "Right-handed",
+        gender,
+        ranking: 8,
+        playerNumber,
+        auctionStatus: "pending",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    return [await solo(`Amit ${n}`, n, "male"), await solo(`Neha ${n}`, n + 1, "female")] as const;
+  });
+}
+
+/** ctx with its db.query calls counted per table. */
+function countingQueries(ctx: MutationCtx) {
+  const counts: Record<string, number> = {};
+  const db = new Proxy(ctx.db, {
+    get(target, prop) {
+      if (prop === "query") {
+        return (table: Parameters<typeof target.query>[0]) => {
+          counts[table] = (counts[table] ?? 0) + 1;
+          return target.query(table);
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { ctx: { ...ctx, db } as MutationCtx, counts };
+}
+
+describe("restore stays inside one transaction's limits (AUDIT 2026-12 F-03)", () => {
+  test("splitting many couples reads the players once, not once per couple", async () => {
+    const t = newTest();
+    const fx = await setup(t);
+    const pairs = [[fx.ravi, fx.priya] as const, await addPair(t, fx, 3), await addPair(t, fx, 5)];
+    const before = await players(t);
+    for (const [a, b] of pairs) await merge(t, a, b);
+
+    const counts = await t.run(async (ctx) => {
+      const counting = countingQueries(ctx);
+      await restoreCouples(counting.ctx, (await ctx.db.get(fx.tournamentId))!, before);
+      return counting.counts;
+    });
+
+    expect(await players(t)).toHaveLength(6);
+    expect(counts.players).toBe(1);
+  });
+
+  test("merging many couples back reads the players and the teams once", async () => {
+    const t = newTest();
+    const fx = await setup(t);
+    const pairs = [[fx.ravi, fx.priya] as const, await addPair(t, fx, 3), await addPair(t, fx, 5)];
+    for (const [a, b] of pairs) await merge(t, a, b);
+    const before = await players(t);
+    for (const [a] of pairs) await split(t, a);
+
+    const counts = await t.run(async (ctx) => {
+      const counting = countingQueries(ctx);
+      await restoreCouples(counting.ctx, (await ctx.db.get(fx.tournamentId))!, before);
+      return counting.counts;
+    });
+
+    expect((await players(t)).map((p) => p.name).sort()).toEqual(["Amit 3 & Neha 3", "Amit 5 & Neha 5", "Ravi & Priya"]);
+    expect(counts.players).toBe(1);
+    expect(counts.teams ?? 0).toBeLessThanOrEqual(1);
+  });
+
+  test("the size check counts the couple work: a couple tournament near the limit is refused up front", async () => {
+    const t = newTest();
+    const fx = await setup(t);
+    // 2 x (2,000 + 1,500) = 7,000 rows fits a standard restore; the couple pass
+    // over the players takes it past the limit.
+    const snapshotId = await t.run((ctx) =>
+      ctx.db.insert("tournamentSnapshots", {
+        tournamentId: fx.tournamentId,
+        tournamentName: "Couple Cup",
+        reason: "before restart_auction",
+        counts: { players: 2_000, teams: 0, bids: 1_500, events: 0 },
+        createdAt: Date.now(),
+      }),
+    );
+    await expect(restore(t, snapshotId)).rejects.toThrow(/too large to restore/);
+  });
+});
+
+describe("restore keeps the merge and split guards (AUDIT 2026-12 F-04)", () => {
+  test("re-merging a couple whose first player is a captain now clears that captaincy", async () => {
+    const t = newTest();
+    const fx = await setup(t);
+    await merge(t, fx.ravi, fx.priya);
+    const snap = await restart(t, fx);
+    await split(t, fx.ravi);
+    await t.run((ctx) => ctx.db.patch(fx.teamId, { captainPlayerId: fx.ravi }));
+
+    await restore(t, snap);
+
+    expect(await byName(t, "Ravi & Priya")).toMatchObject({ _id: fx.ravi, partner: { name: "Priya" } });
+    expect((await t.run((ctx) => ctx.db.get(fx.teamId)))?.captainPlayerId).toBeUndefined();
+  });
+
+  test("splitting past the plan's player limit is allowed (it puts back who was there) and logged", async () => {
+    const t = newTest();
+    const fx = await setup(t);
+    await t.run((ctx) => ctx.db.patch(fx.tournamentId, { plan: { tier: "free", maxTeams: 4, maxPlayers: 2 } }));
+    const snap = await restart(t, fx);
+    await merge(t, fx.ravi, fx.priya);
+    await addPair(t, fx, 3).then(([amit]) => t.run((ctx) => ctx.db.delete(amit))); // one new player: 2 rows again
+
+    await restore(t, snap);
+
+    expect(await players(t)).toHaveLength(3);
+    const log = (await t.run((ctx) => ctx.db.query("auditLogs").collect())).find((l) => l.action === "restore_snapshot");
+    expect(log?.newData).toMatchObject({ overPlan: { players: 3, maxPlayers: 2 } });
   });
 });

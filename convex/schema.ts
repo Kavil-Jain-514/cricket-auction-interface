@@ -298,6 +298,11 @@ export default defineSchema({
     // paying). Cleared when it is paid (markPaid or Razorpay). A QR screenshot
     // doesn't clear it: a reviewer checks it first (proofAwaitsCheck).
     paymentPending: v.optional(v.boolean()),
+    // A Razorpay payment came in while a QR screenshot was waiting to be
+    // checked (proofAwaitsCheck): Razorpay is the fee, and a reviewer checks
+    // whether the QR payment was real too (refund it outside the app).
+    // Cleared by registrations:clearPossibleDoublePayment.
+    possibleDoublePayment: v.optional(v.boolean()),
     playerId: v.optional(v.id("players")),
     // Answers to the organiser's own questions, with the form version they
     // were given against (registrationFormVersions). Absent = none asked.

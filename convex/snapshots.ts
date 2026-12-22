@@ -14,7 +14,9 @@ import { assertFitsOneTransaction } from "./batch";
 import { goLive, loadUnmergedSolos } from "./auctionLifecycle";
 import { unmergedSolosMessage } from "./coupleEntries";
 import { playerKey, restoreCouples } from "./coupleRows";
+import { planLimits } from "./planTiers";
 import { confirmsTournamentName } from "./validation";
+import { isPlainObject, narrowSnapshotRows } from "./snapshotRows";
 
 /** Rows per chunk: ~200 player docs is far below 1 MiB. */
 const CHUNK_ROWS = 200;
@@ -193,16 +195,41 @@ export async function readSnapshotRows(
  * Rows a restore touches, from the snapshot's stored counts: it deletes the
  * current bids and events and re-inserts the snapshot's, and patches every
  * player and team, so twice the snapshot's size is the budget (PERF-004).
+ * A couple tournament also puts its couples back first (restoreCouples): one
+ * more pass over the players, plus a registration and a row write per couple,
+ * budgeted as twice the players (AUDIT 2026-12 F-03).
  */
-function restoreSize(snapshot: Doc<"tournamentSnapshots">): number {
+function restoreSize(snapshot: Doc<"tournamentSnapshots">, tournament: Doc<"tournaments"> | null): number {
   const { players, teams, bids, events } = snapshot.counts;
-  return 2 * (players + teams + bids + events);
+  const couplePass = tournament?.settings.format === "couple" ? 2 * players : 0;
+  return 2 * (players + teams + bids + events) + couplePass;
 }
 
 /** A stored row without its system fields, ready to insert again. */
-function withoutSystemFields(row: SnapshotRow) {
+function withoutSystemFields<T extends { _id: unknown; _creationTime: unknown }>(row: T): Omit<T, "_id" | "_creationTime"> {
   const { _id: _ignoredId, _creationTime: _ignoredTime, ...rest } = row;
   return rest;
+}
+
+/**
+ * A snapshot's rows as today's documents (narrowSnapshotRows): every table is
+ * checked before a restore writes anything, so a snapshot that no longer fits
+ * the schema is refused whole instead of failing halfway. Tournament, team,
+ * player and room rows are only patched (a few fields), so they may lack a
+ * field made required since; bids, live bids and events are inserted whole.
+ */
+async function readCheckedSnapshot(ctx: QueryCtx, snapshotId: Id<"tournamentSnapshots">) {
+  const raw = await readSnapshotRows(ctx, snapshotId);
+  const patched = { allowMissing: true };
+  return {
+    tournament: narrowSnapshotRows("tournament", raw.tournament, patched),
+    teams: narrowSnapshotRows("teams", raw.teams, patched),
+    players: narrowSnapshotRows("players", raw.players, patched),
+    auctionRooms: narrowSnapshotRows("auctionRooms", raw.auctionRooms, patched),
+    liveBids: narrowSnapshotRows("liveBids", raw.liveBids),
+    bids: narrowSnapshotRows("bids", raw.bids),
+    auctionEvents: narrowSnapshotRows("auctionEvents", raw.auctionEvents),
+  };
 }
 
 /**
@@ -226,12 +253,12 @@ async function applySnapshot(
   snapshot: Doc<"tournamentSnapshots">,
   roomStatus: (status: Doc<"auctionRooms">["status"]) => Doc<"auctionRooms">["status"],
 ) {
-  const rows = await readSnapshotRows(ctx, snapshot._id);
+  const rows = await readCheckedSnapshot(ctx, snapshot._id);
   const tournamentId = snapshot.tournamentId;
   const now = Date.now();
   const missing = { teams: 0, rooms: 0, sales: [] as string[] };
 
-  const snapTournament = rows.tournament[0] as unknown as Doc<"tournaments"> | undefined;
+  const snapTournament = rows.tournament[0];
   if (snapTournament) {
     await ctx.db.patch(tournamentId, { status: snapTournament.status, updatedAt: now });
   }
@@ -239,7 +266,7 @@ async function applySnapshot(
   // A restore keeps today's tournament type, and only couple tournaments have
   // per-team purses.
   const ownPurses = (await ctx.db.get(tournamentId))?.settings.format === "couple";
-  for (const row of rows.teams as unknown as Doc<"teams">[]) {
+  for (const row of rows.teams) {
     if (!(await ctx.db.get(row._id))) {
       missing.teams++;
       continue;
@@ -253,7 +280,7 @@ async function applySnapshot(
     });
   }
 
-  const snapshotPlayers = rows.players as unknown as Doc<"players">[];
+  const snapshotPlayers = rows.players;
   const tournament = await ctx.db.get(tournamentId);
   if (tournament) await restoreCouples(ctx, tournament, snapshotPlayers);
   const snapPlayers = new Map(snapshotPlayers.map((p) => [playerKey(p), p]));
@@ -284,14 +311,12 @@ async function applySnapshot(
     snapshotPlayers.map((p) => [p._id, currentIds.get(playerKey(p)) ?? p._id]),
   );
   const idNow = (id: Id<"players">) => idsNow.get(id) ?? id;
-  const withPlayerNow = (row: SnapshotRow) => {
-    const fields = withoutSystemFields(row) as { playerId: Id<"players"> };
-    return { ...fields, playerId: idNow(fields.playerId) } as never;
+  const withPlayerNow = <T extends Doc<"liveBids"> | Doc<"bids">>(row: T) => {
+    const fields = withoutSystemFields(row);
+    return { ...fields, playerId: idNow(fields.playerId) };
   };
 
-  const byRoom = (table: "liveBids" | "bids" | "auctionEvents", roomId: string) =>
-    rows[table].filter((r) => r.auctionRoomId === roomId);
-  for (const room of rows.auctionRooms as unknown as Doc<"auctionRooms">[]) {
+  for (const room of rows.auctionRooms) {
     if (!(await ctx.db.get(room._id))) {
       missing.rooms++;
       continue;
@@ -325,18 +350,26 @@ async function applySnapshot(
         .filter((r) => r.status === "pending")
         .map((r) => ctx.db.patch(r._id, { status: "superseded" as const, reason: "Snapshot restored" })),
     ]);
-    for (const row of byRoom("liveBids", room._id)) await ctx.db.insert("liveBids", withPlayerNow(row));
-    for (const row of byRoom("bids", room._id)) await ctx.db.insert("bids", withPlayerNow(row));
-    for (const row of byRoom("auctionEvents", room._id)) {
-      const event = withoutSystemFields(row) as { data?: { playerId?: Id<"players"> } };
-      const data = event.data?.playerId ? { ...event.data, playerId: idNow(event.data.playerId) } : event.data;
-      await ctx.db.insert("auctionEvents", { ...event, data } as never);
+    const inRoom = <T extends { auctionRoomId: Id<"auctionRooms"> }>(list: T[]) => list.filter((r) => r.auctionRoomId === room._id);
+    for (const row of inRoom(rows.liveBids)) await ctx.db.insert("liveBids", withPlayerNow(row));
+    for (const row of inRoom(rows.bids)) await ctx.db.insert("bids", withPlayerNow(row));
+    for (const row of inRoom(rows.auctionEvents)) {
+      // data is v.any(): an event about a player names it by its row id then.
+      const event = withoutSystemFields(row);
+      const data: unknown = event.data;
+      const remapped =
+        isPlainObject(data) && typeof data.playerId === "string" ? { ...data, playerId: idNow(data.playerId as Id<"players">) } : data;
+      await ctx.db.insert("auctionEvents", { ...event, data: remapped });
     }
   }
 
   const repricedTeams = await recomputeTeamPurses(ctx, tournamentId);
   await syncTournamentAuctionCounts(ctx, tournamentId);
-  return { missing, repricedTeams };
+  // Splits put back players who were there in the snapshot, so a restore is
+  // allowed past the plan's player limit; the caller logs it (AUDIT 2026-12 F-04).
+  const limits = tournament && planLimits(tournament);
+  const overPlan = limits && players.length > limits.maxPlayers ? { players: players.length, maxPlayers: limits.maxPlayers } : undefined;
+  return { missing, repricedTeams, overPlan };
 }
 
 /**
@@ -362,16 +395,16 @@ export const restoreSnapshot = mutation({
       throw new ConvexError(`Type the tournament name (${tournament.name}) to confirm the restore`);
     }
 
-    assertFitsOneTransaction(restoreSize(snapshot), "restore");
+    assertFitsOneTransaction(restoreSize(snapshot, tournament), "restore");
     const undoSnapshotId = await takeSnapshot(ctx, snapshot.tournamentId, "before restore_snapshot", owner._id);
-    const { missing, repricedTeams } = await applySnapshot(ctx, snapshot, (status) => (status === "live" ? "paused" : status));
+    const { missing, repricedTeams, overPlan } = await applySnapshot(ctx, snapshot, (status) => (status === "live" ? "paused" : status));
     await logAdminAction(ctx, {
       userId: owner._id,
       userEmail: owner.email,
       action: "restore_snapshot",
       targetType: "tournament",
       targetId: snapshot.tournamentId,
-      newData: { snapshotId: snapshot._id, reason: snapshot.reason, undoSnapshotId, missing, repricedTeams },
+      newData: { snapshotId: snapshot._id, reason: snapshot.reason, undoSnapshotId, missing, repricedTeams, ...(overPlan ? { overPlan } : {}) },
       tournamentId: snapshot.tournamentId,
     });
     return { success: true as const, undoSnapshotId, missing };
@@ -423,9 +456,9 @@ export const endRehearsal = mutation({
     if (!room.rehearsal || !room.rehearsalSnapshotId) throw new ConvexError("This room is not in a rehearsal");
     const snapshot = await ctx.db.get(room.rehearsalSnapshotId);
     if (!snapshot) throw new ConvexError("The rehearsal's snapshot is missing; use Restart instead");
-    assertFitsOneTransaction(restoreSize(snapshot), "end the rehearsal");
+    assertFitsOneTransaction(restoreSize(snapshot, await ctx.db.get(room.tournamentId)), "end the rehearsal");
 
-    const { missing, repricedTeams } = await applySnapshot(ctx, snapshot, () => "waiting");
+    const { missing, repricedTeams, overPlan } = await applySnapshot(ctx, snapshot, () => "waiting");
     await ctx.db.patch(room._id, { rehearsal: undefined, rehearsalSnapshotId: undefined });
     await logAdminAction(ctx, {
       userId: owner._id,
@@ -433,7 +466,7 @@ export const endRehearsal = mutation({
       action: "end_rehearsal",
       targetType: "auction",
       targetId: room._id,
-      newData: { snapshotId: snapshot._id, missing, repricedTeams },
+      newData: { snapshotId: snapshot._id, missing, repricedTeams, ...(overPlan ? { overPlan } : {}) },
       tournamentId: room.tournamentId,
       auctionRoomId: room._id,
     });

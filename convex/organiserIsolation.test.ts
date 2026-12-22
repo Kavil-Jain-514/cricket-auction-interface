@@ -179,6 +179,8 @@ const MUTATIONS: Record<string, (as: Caller, fx: Fx) => Promise<unknown>> = {
   "registrations:approve": (as, fx) => as.mutation(api.registrations.approve, { registrationId: fx.registration }),
   "registrations:bulkApprove": (as, fx) => as.mutation(api.registrations.bulkApprove, { tournamentId: fx.tA }),
   "registrations:markPaid": (as, fx) => as.mutation(api.registrations.markPaid, { registrationId: fx.registration }),
+  "registrations:clearPossibleDoublePayment": (as, fx) =>
+    as.mutation(api.registrations.clearPossibleDoublePayment, { registrationId: fx.registration }),
   "registrations:setCategory": (as, fx) => as.mutation(api.registrations.setCategory, { registrationId: fx.registration }),
   "registrations:reject": (as, fx) => as.mutation(api.registrations.reject, { registrationId: fx.registration, reason: "x" }),
   "registrations:unapprove": (as, fx) => as.mutation(api.registrations.unapprove, { registrationId: fx.registration }),
@@ -195,7 +197,7 @@ const MUTATIONS: Record<string, (as: Caller, fx: Fx) => Promise<unknown>> = {
   "players:bulkImport": (as, fx) => as.mutation(api.players.bulkImport, { tournamentId: fx.tA, players: [newPlayer] }),
   "players:update": (as, fx) => as.mutation(api.players.update, { id: fx.pending, name: "Renamed" }),
   "players:deletePlayer": (as, fx) => as.mutation(api.players.deletePlayer, { id: fx.pending }),
-  "players:deleteAllByTournament": (as, fx) => as.mutation(api.players.deleteAllByTournament, { tournamentId: fx.tA }),
+  "players:deleteAllByTournament": (as, fx) => as.mutation(api.players.deleteAllByTournament, { tournamentId: fx.tA, confirmName: "A Cup" }),
   "players:mergeCouple": (as, fx) => as.mutation(api.players.mergeCouple, { playerId: fx.pending, partnerPlayerId: fx.onBlock }),
   "players:splitCouple": (as, fx) => as.mutation(api.players.splitCouple, { playerId: fx.pending }),
   "players:renumberInPdfOrder": (as, fx) => as.mutation(api.players.renumberInPdfOrder, { tournamentId: fx.tA }),

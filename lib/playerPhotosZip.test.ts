@@ -1,6 +1,6 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
-import { buildPhotosZip, originalPhotoUrl, playerPhotoFiles, type LoadedPhoto } from "./playerPhotosZip";
+import { buildPhotosZip, loadOriginalPhoto, originalPhotoUrl, playerPhotoFiles, type LoadedPhoto } from "./playerPhotosZip";
 
 describe("originalPhotoUrl", () => {
   test("a Cloudinary upload is the stored file itself", () => {
@@ -67,4 +67,24 @@ describe("buildPhotosZip", () => {
     expect(result).toMatchObject({ saved: 2, failed: ["b"], reduced: ["c"] });
     expect(progress).toEqual([1, 2, 3]);
   });
+});
+
+// AUDIT 2026-12 F-10: a photo whose request never answers must not hold up the
+// whole ZIP: it times out and is listed as failed.
+describe("photo requests time out", () => {
+  const hangingFetch = (_url: string, init?: RequestInit) =>
+    new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+    });
+
+  test("a request that never answers fails after the timeout, and the ZIP still finishes", async () => {
+    vi.stubGlobal("fetch", hangingFetch);
+    try {
+      const files = [{ baseName: "001 - Ravi", url: "https://lh3.googleusercontent.com/d/abc=w400" }];
+      const result = await buildPhotosZip(files, { load: (url) => loadOriginalPhoto(url, { timeoutMs: 20 }) });
+      expect(result).toMatchObject({ saved: 0, failed: ["001 - Ravi"] });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }, 2_000);
 });

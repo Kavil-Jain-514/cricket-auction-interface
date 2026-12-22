@@ -1,5 +1,5 @@
 import { coupleMemberGenders, coupleMemberNames, coupleTypeLabel } from '@/lib/couple';
-import { coupleRank } from '@/convex/coupleEntries';
+import { coupleRank, isMergedCouple } from '@/convex/coupleEntries';
 import { cn } from '@/lib/utils';
 
 interface Member {
@@ -51,7 +51,7 @@ function memberParts(m: Member, compact: boolean, showPhone: boolean): string[] 
 export function CoupleDetails({ player, compact = false, showPhones = false, className }: CoupleDetailsProps) {
   const partner = player.partner;
   if (!partner) return null;
-  const merged = partner.name !== undefined;
+  const merged = isMergedCouple({ partner });
   const genders = coupleMemberGenders(player);
   const names = player.name ? coupleMemberNames({ name: player.name, partner }) : null;
   const rows = merged

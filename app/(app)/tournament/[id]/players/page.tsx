@@ -17,6 +17,7 @@ import { PlayerDetailsModal } from '@/components/players/PlayerDetailsModal';
 import { MergeCoupleDialog } from '@/components/players/MergeCoupleDialog';
 import { isCoupleFormat } from '@/lib/couple';
 import { orderForCouplePdf } from '@/convex/coupleEntries';
+import { confirmsTournamentName } from '@/convex/validation';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { toast } from 'sonner';
 import { reportAppError } from '@/lib/errorReports';
@@ -45,12 +46,15 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
   const [showMerge, setShowMerge] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  // Bulk delete is destructive: the tournament name is typed to confirm (players:deleteAllByTournament).
+  const [deleteConfirmName, setDeleteConfirmName] = useState('');
   const [filterRole, setFilterRole] = useState<string>('all');
   type StatusFilter = 'all' | 'pending' | 'in_auction' | 'sold' | 'unsold';
   const [filterStatus, setFilterStatus] = useState<StatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPlayer, setSelectedPlayer] = useState<Doc<"players"> | null>(null);
   const tournament = useQuery(api.tournaments.getById, { id: tournamentId });
+  const deleteNameTyped = !!tournament && confirmsTournamentName(deleteConfirmName, tournament.name);
   const allPlayers = useQuery(api.players.listByTournament, { tournamentId });
   const teams = useQuery(api.teams.listByTournament, { tournamentId });
   const deleteAllPlayers = useMutation(api.players.deleteAllByTournament);
@@ -622,7 +626,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
                   </Button>
                   <Button
                     variant="outline"
-                    onClick={() => setShowDeleteConfirm(true)}
+                    onClick={() => { setDeleteConfirmName(''); setShowDeleteConfirm(true); }}
                     className="border-red-500/50 text-red-400 hover:bg-red-500/10 hover:text-red-300 h-11 px-3 sm:px-4 text-sm"
                   >
                     <Trash2 className="w-4 h-4 sm:mr-2" />
@@ -969,6 +973,19 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
                 </div>
               </div>
 
+              <div className="mb-6 space-y-2">
+                <label htmlFor="delete-confirm-name" className="block text-sm text-slate-300">
+                  Type <span className="font-semibold text-white">{tournament?.name}</span> to confirm. A snapshot of the tournament is saved first.
+                </label>
+                <Input
+                  id="delete-confirm-name"
+                  value={deleteConfirmName}
+                  onChange={(e) => setDeleteConfirmName(e.target.value)}
+                  autoComplete="off"
+                  disabled={isDeleting}
+                />
+              </div>
+
               <div className="flex gap-3">
                 <Button
                   variant="outline"
@@ -980,13 +997,14 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
                 </Button>
                 <Button
                   className="flex-1 bg-red-600 hover:bg-red-700"
-                  disabled={isDeleting}
+                  disabled={isDeleting || !deleteNameTyped}
                   onClick={async () => {
                     setIsDeleting(true);
                     try {
                       const result = await deleteAllPlayers({
                         tournamentId,
                         includesSold: false,
+                        confirmName: deleteConfirmName,
                       });
                       toast.success(`Deleted ${result.deletedCount} players`, {
                         description: result.skippedCount > 0

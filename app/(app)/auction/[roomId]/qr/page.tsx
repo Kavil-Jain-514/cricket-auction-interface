@@ -4,7 +4,6 @@
 import { use, useSyncExternalStore } from 'react';
 import { useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
-import type { Id } from '@/convex/_generated/dataModel';
 import { AuctionQrScreen, auctionViewerUrl } from '@/components/auction/AuctionQrScreen';
 
 interface QrPageProps {
@@ -23,7 +22,8 @@ const noSubscribe = () => () => {};
 export default function AuctionQrPage({ params, searchParams }: QrPageProps) {
   const { roomId } = use(params);
   const { tournament } = use(searchParams);
-  const tournamentId = typeof tournament === 'string' && tournament ? (tournament as Id<'tournaments'>) : null;
+  // getBranding checks the id itself: a mangled one just shows no branding.
+  const tournamentId = typeof tournament === 'string' && tournament ? tournament : null;
   const branding = useQuery(api.tournaments.getBranding, tournamentId ? { tournamentId } : 'skip');
   // The origin is only known in the browser; render nothing on the server.
   const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => '');

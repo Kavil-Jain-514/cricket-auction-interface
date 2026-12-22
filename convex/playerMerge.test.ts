@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
+import { isMergedCouple } from "./coupleEntries";
 
 // Discover the Convex function modules for the test runtime (see
 // auctions.test.ts for why _generated must stay included).
@@ -421,7 +422,7 @@ describe("players.splitCouple", () => {
       asAdmin(t).mutation(api.players.update, {
         id: male,
         gender: null,
-        partner: { name: "Forged", phoneNumber: "9123456780", role: ["Wicket Keeper"], battingBowlingHand: "Left-handed", ranking: 9 },
+        partner: { phoneNumber: "9123456780", role: ["Wicket Keeper"], battingBowlingHand: "Left-handed", ranking: 9 },
       }),
     ).rejects.toThrow(/Choose one type/);
   });
@@ -475,5 +476,77 @@ describe("registrations.unapprove and merged couples", () => {
     await asAdmin(t).mutation(api.players.mergeCouple, { playerId: male, partnerPlayerId: female });
     await expect(asAdmin(t).mutation(api.registrations.unapprove, { registrationId })).rejects.toThrow(/Split the couple first/);
     expect(await get(t, male)).not.toBeNull();
+  });
+});
+
+describe("players.deletePlayer and merged couples (AUDIT 2026-12 F-02)", () => {
+  test("refused: deleting the couple would silently delete the second player too", async () => {
+    const t = newTest();
+    const { male, female, registrationId } = await setup(t);
+    await asAdmin(t).mutation(api.players.mergeCouple, { playerId: male, partnerPlayerId: female });
+
+    await expect(asAdmin(t).mutation(api.players.deletePlayer, { id: male })).rejects.toThrow(/Split the couple first/);
+
+    expect(await get(t, male)).toMatchObject({ name: "Ravi & Priya", mergedFrom: { partnerPlayer: { name: "Priya" } } });
+    expect(await get(t, registrationId)).toMatchObject({ status: "approved", playerId: male });
+  });
+
+  test("after a split, each player can be deleted on their own", async () => {
+    const t = newTest();
+    const { male, female } = await setup(t);
+    await asAdmin(t).mutation(api.players.mergeCouple, { playerId: male, partnerPlayerId: female });
+    const { partnerId } = await asAdmin(t).mutation(api.players.splitCouple, { playerId: male });
+
+    await asAdmin(t).mutation(api.players.deletePlayer, { id: male });
+    expect(await get(t, male)).toBeNull();
+    expect(await get(t, partnerId)).toMatchObject({ name: "Priya" });
+  });
+});
+
+describe("one marker for a merged couple (AUDIT 2026-12 F-05)", () => {
+  const registeredCouple = {
+    name: "Amit & Neha",
+    age: 30,
+    role: ["Batter"],
+    battingBowlingHand: "Right-handed" as const,
+    phoneNumber: "9811111111",
+    ranking: 8,
+    partner: { phoneNumber: "9822222222", role: ["Bowler"], battingBowlingHand: "Right-handed" as const, ranking: 9 },
+  };
+
+  test("isMergedCouple: a partner with a name (set only by merging) is a merged couple", () => {
+    expect(isMergedCouple({})).toBe(false);
+    expect(isMergedCouple({ partner: {} })).toBe(false);
+    expect(isMergedCouple({ partner: { name: "Priya" } })).toBe(true);
+  });
+
+  test("players.create refuses a partner name: only merging sets it", async () => {
+    const t = newTest();
+    const { tournamentId } = await setup(t);
+    await expect(
+      asAdmin(t).mutation(api.players.create, { tournamentId, ...registeredCouple, partner: { ...registeredCouple.partner, name: "Neha" } }),
+    ).rejects.toThrow(/set only by merging two players/);
+    // The same couple without it is fine, and so is a hand-entered pair with both genders.
+    await asAdmin(t).mutation(api.players.create, { tournamentId, ...registeredCouple });
+    const pair = await asAdmin(t).mutation(api.players.create, {
+      tournamentId, ...registeredCouple, name: "Sam & Raj", phoneNumber: "9833333333", gender: "male",
+      partner: { ...registeredCouple.partner, phoneNumber: "9844444444", gender: "male" },
+    });
+    expect(isMergedCouple((await get(t, pair))!)).toBe(false);
+  });
+
+  test("players.update refuses a partner name on a couple that wasn't merged, and keeps it on one that was", async () => {
+    const t = newTest();
+    const { tournamentId, male, female } = await setup(t);
+    const couple = await asAdmin(t).mutation(api.players.create, { tournamentId, ...registeredCouple });
+    await expect(
+      asAdmin(t).mutation(api.players.update, { id: couple, partner: { ...registeredCouple.partner, name: "Neha" } }),
+    ).rejects.toThrow(/set only by merging two players/);
+    expect((await get(t, couple))?.partner?.name).toBeUndefined();
+
+    await asAdmin(t).mutation(api.players.mergeCouple, { playerId: male, partnerPlayerId: female });
+    const merged = (await get(t, male))!;
+    await asAdmin(t).mutation(api.players.update, { id: male, partner: { ...merged.partner!, ranking: 10 } });
+    expect((await get(t, male))?.partner).toMatchObject({ name: "Priya", ranking: 10 });
   });
 });

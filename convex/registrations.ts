@@ -11,10 +11,22 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { consumeShardedRateLimit } from "./shardedRateLimit";
-import { logAdminAction, OWNER_ONLY, REVIEW_REGISTRATIONS, requireTournamentRole } from "./auth";
+import { getTournamentRole, logAdminAction, OWNER_ONLY, REVIEW_REGISTRATIONS, requireTournamentRole } from "./auth";
+import { canUnapproveRegistration } from "./policy";
 import { syncTournamentAuctionCounts } from "./auctionCounts";
 import { insertValidatedPlayer } from "./players";
-import { normalizePhone, playingStyleError, proofAwaitsCheck, qrPaymentOnly, registrationFeeFor, validateEntryFormat, validatePlayerFields } from "./validation";
+import { normalizePhone, playingStyleError, registrationFeeFor, validateEntryFormat, validatePlayerFields } from "./validation";
+import {
+  canPay,
+  owesFee,
+  paidPatch,
+  proofAwaitsCheck,
+  qrPaymentOnly,
+  readyForReview,
+  statusAfterUnapprove,
+  statusBeforeRejection,
+  statusForPayer,
+} from "./registrationPayment";
 import { cloudinarySignature } from "./cloudinarySignature";
 import { cloudinaryPublicId, isOurUpload, ourCloudName } from "./uploads";
 import {
@@ -434,21 +446,6 @@ export const submit = mutation({
 /** Checkouts a registrant may open; more than this is abuse, not a retry. */
 const MAX_ORDERS_PER_REGISTRATION = 10;
 
-/** Still owes the fee: unpaid, or approved before paying (paymentPending). */
-function owesFee(registration: Doc<"registrations">): boolean {
-  return registration.status === "pending_payment" || (registration.status === "approved" && registration.paymentPending === true);
-}
-
-/** The registrant has something to pay: owes the fee and no screenshot is waiting for a reviewer. */
-function canPay(registration: Doc<"registrations">): boolean {
-  return owesFee(registration) && !proofAwaitsCheck(registration);
-}
-
-/** Fields that record the fee as received; an approved entry stays approved. */
-function paidPatch(registration: Doc<"registrations">) {
-  return registration.status === "approved" ? { paymentPending: undefined } : { status: "paid" as const };
-}
-
 /**
  * Record a Razorpay order the registrant is paying (called by
  * app/api/registrations/order). Public: the registrant has no account. Safe
@@ -524,7 +521,15 @@ export const applyRegistrationPayment = internalMutation({
       }
       return { applied: false, reason: `registration is ${registration.status}; refund due` };
     }
-    await ctx.db.patch(registration._id, { ...paidPatch(registration), paymentMethod: "razorpay", paymentRef: args.paymentId });
+    // The verified payment is the fee. A screenshot still waiting to be checked
+    // may be a second payment: keep it in the review queue (AUDIT 2026-12 F-01).
+    const proofWaiting = proofAwaitsCheck(registration);
+    await ctx.db.patch(registration._id, {
+      ...paidPatch(registration),
+      paymentMethod: "razorpay",
+      paymentRef: args.paymentId,
+      ...(proofWaiting ? { possibleDoublePayment: true } : {}),
+    });
     if (order) await ctx.db.patch(order._id, { status: "paid", paymentRef: args.paymentId, paidAt: now });
     return { applied: true };
   },
@@ -603,6 +608,33 @@ export const markPaid = mutation({
       targetId: args.registrationId,
       previousData: { status: registration.status, paymentPending: registration.paymentPending },
       newData: { status: registration.status === "approved" ? "approved" : "paid", paymentMethod, fee: registration.fee },
+      tournamentId: registration.tournamentId,
+    });
+    return { success: true };
+  },
+});
+
+/**
+ * A reviewer has checked a possible double payment (a QR screenshot that was
+ * waiting when a Razorpay payment for the fee came in): any QR refund is
+ * settled outside the app. Owners and registration admins; audited.
+ */
+export const clearPossibleDoublePayment = mutation({
+  args: { registrationId: v.id("registrations") },
+  handler: async (ctx, args) => {
+    const registration = await ctx.db.get(args.registrationId);
+    if (!registration) throw new ConvexError("Registration not found");
+    const admin = await requireTournamentRole(ctx, registration.tournamentId, REVIEW_REGISTRATIONS);
+    if (registration.possibleDoublePayment !== true) throw new ConvexError("Nothing to check for this registration");
+    await ctx.db.patch(args.registrationId, { possibleDoublePayment: undefined });
+    await logAdminAction(ctx, {
+      userId: admin._id,
+      userEmail: admin.email,
+      action: "clear_possible_double_payment",
+      targetType: "registration",
+      targetId: args.registrationId,
+      previousData: { paymentRef: registration.paymentRef, paymentProofUrl: registration.paymentProofUrl, fee: registration.fee },
+      newData: { name: registration.name, possibleDoublePayment: false },
       tournamentId: registration.tournamentId,
     });
     return { success: true };
@@ -697,7 +729,7 @@ export const summary = query({
     for await (const r of ctx.db
       .query("registrations")
       .withIndex("by_tournament", (q) => q.eq("tournamentId", args.tournamentId))) {
-      if (r.status === "paid" || proofAwaitsCheck(r)) ready++;
+      if (readyForReview(r)) ready++;
       else if (r.status === "pending_payment") awaitingPayment++;
     }
     return {
@@ -895,7 +927,8 @@ export const reject = mutation({
  * Undo an approval: deletes the player it created and returns the entry to
  * review ("paid" = Ready for review; unpaid ones to awaiting payment).
  * Refused once the player has been in the auction or is a team captain.
- * Owners and registration admins; audited.
+ * Owners, and registration admins while the player is unchanged since
+ * approval (canUnapproveRegistration); audited.
  */
 export const unapprove = mutation({
   args: { registrationId: v.id("registrations") },
@@ -910,6 +943,14 @@ export const unapprove = mutation({
       if (player.auctionStatus !== "pending") {
         throw new ConvexError(`${player.name} has already been in the auction and can't be unapproved`);
       }
+      // The approval created the player, so any later change bumps updatedAt.
+      const changedSinceApproval = player.updatedAt > player.createdAt;
+      const access = await getTournamentRole(ctx, registration.tournamentId, admin);
+      if (!canUnapproveRegistration(access, { changedSinceApproval })) {
+        throw new ConvexError(
+          `${player.name} has been changed since it was approved. Only the tournament owner can unapprove it now.`,
+        );
+      }
       // Deleting the couple would take the other member with it.
       if (player.mergedFrom) throw new ConvexError(`${player.name} is a merged couple. Split the couple first.`);
       const captainOf = await ctx.db
@@ -921,8 +962,7 @@ export const unapprove = mutation({
       await ctx.db.delete(player._id);
     }
 
-    // A screenshot waiting to be checked is reviewed before approval instead.
-    const status = canPay(registration) ? "pending_payment" : "paid";
+    const status = statusAfterUnapprove(registration);
     await ctx.db.patch(registration._id, { status, playerId: undefined, paymentPending: undefined, reviewedAt: undefined });
     if (player) await syncTournamentAuctionCounts(ctx, registration.tournamentId);
     await logAdminAction(ctx, {
@@ -938,16 +978,6 @@ export const unapprove = mutation({
     return { success: true, status };
   },
 });
-
-/**
- * What a rejected entry goes back to. Entries rejected before
- * statusBeforeReject existed: paid if it was free or there is a payment on it.
- */
-function statusBeforeRejection(registration: Doc<"registrations">): "paid" | "pending_payment" {
-  if (registration.statusBeforeReject) return registration.statusBeforeReject;
-  const hasPayment = registration.fee === 0 || registration.paymentRef !== undefined || registration.paymentMethod === "qr";
-  return hasPayment ? "paid" : "pending_payment";
-}
 
 /** Undo a rejection: back to review, paid or awaiting payment as it was. Owners and registration admins; audited. */
 export const unreject = mutation({
@@ -1006,8 +1036,7 @@ export const getPaymentInfo = query({
       .withIndex("by_registration", (q) => q.eq("registrationId", registration._id))
       .take(MAX_ORDERS_PER_REGISTRATION);
     return {
-      // Approved before paying still pays like an unpaid entry.
-      status: canPay(registration) ? ("pending_payment" as const) : registration.status,
+      status: statusForPayer(registration),
       fee: registration.fee,
       ordersLeft: Math.max(0, MAX_ORDERS_PER_REGISTRATION - orders.length),
       tournamentId: registration.tournamentId,

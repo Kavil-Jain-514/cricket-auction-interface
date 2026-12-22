@@ -4,7 +4,7 @@ import type { FunctionReturnType } from 'convex/server';
 import { AlertTriangle, ClipboardList, ImageIcon, ReceiptText } from 'lucide-react';
 import { api } from '@/convex/_generated/api';
 import { formatRupees } from '@/convex/bidRules';
-import { proofAwaitsCheck } from '@/convex/validation';
+import { proofAwaitsCheck } from '@/convex/registrationPayment';
 import { formatAnswer } from '@/lib/registrationsWorkbook';
 import { formatSaleTime } from '@/lib/resultsWorkbook';
 import { PlayerProfileShell } from '@/components/players/PlayerProfileShell';
