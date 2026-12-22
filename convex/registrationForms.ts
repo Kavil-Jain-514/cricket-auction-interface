@@ -69,8 +69,10 @@ async function questionLabels(ctx: QueryCtx, tournamentId: Id<"tournaments">) {
 
 /**
  * A player's answers from the registration they were approved from, with each
- * question's wording. The tournament's owner (or the super-admin) only; null
- * for anyone else, since the player modal is shown to every viewer.
+ * question's wording. A couple merged from two solo players has both members'
+ * registrations: each answer then names its member (null otherwise), the kept
+ * player's first. The tournament's owner (or the super-admin) only; null for
+ * anyone else, since the player modal is shown to every viewer.
  */
 export const answersForPlayer = query({
   args: { playerId: v.id("players") },
@@ -79,19 +81,24 @@ export const answersForPlayer = query({
     if (!player) return null;
     const access = await getTournamentRole(ctx, player.tournamentId);
     if (access !== "owner" && access !== "super_admin") return null;
-    const registration = await ctx.db
+    const registrations = await ctx.db
       .query("registrations")
       .withIndex("by_player", (q) => q.eq("playerId", args.playerId))
-      .first();
-    if (!registration?.answers) return [];
+      .take(2);
+    const partnerRegistration = player.mergedFrom?.partnerPlayer.registrationId;
+    registrations.sort((a, b) => Number(a._id === partnerRegistration) - Number(b._id === partnerRegistration));
+    const named = registrations.length > 1;
     const { labels } = await questionLabels(ctx, player.tournamentId);
-    return registration.answers.values.map((a) => ({
-      questionId: a.questionId,
-      label: labels[a.questionId]?.label ?? "Removed question",
-      type: labels[a.questionId]?.type ?? "short_text",
-      archived: labels[a.questionId]?.archived ?? true,
-      value: a.value,
-    }));
+    return registrations.flatMap((registration) =>
+      (registration.answers?.values ?? []).map((a) => ({
+        questionId: a.questionId,
+        label: labels[a.questionId]?.label ?? "Removed question",
+        type: labels[a.questionId]?.type ?? "short_text",
+        archived: labels[a.questionId]?.archived ?? true,
+        value: a.value,
+        member: named ? registration.name : null,
+      })),
+    );
   },
 });
 

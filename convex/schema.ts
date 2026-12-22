@@ -735,8 +735,10 @@ export default defineSchema({
     .index("by_team", ["teamId"])
     // Compound index: Find players by tournament + status (for startNextPlayer)
     .index("by_tournament_status", ["tournamentId", "auctionStatus"])
-    // Duplicate check on the public registration form, without a full scan.
-    .index("by_tournament_phone", ["tournamentId", "phoneNumber"]),
+    // Duplicate check on the public registration form, without a full scan:
+    // the player's own phone, and a merged couple's partner's.
+    .index("by_tournament_phone", ["tournamentId", "phoneNumber"])
+    .index("by_tournament_partner_phone", ["tournamentId", "partner.phoneNumber"]),
 
   // Group Draws - random allotment of teams into groups (one per tournament).
   // Assignments are computed server-side in a single mutation and persisted

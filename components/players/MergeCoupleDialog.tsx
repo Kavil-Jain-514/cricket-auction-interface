@@ -78,7 +78,7 @@ export function MergeCoupleDialog({ players, captainPlayerIds, onClose }: MergeC
         <p className="text-xs text-slate-400">
           Any two players, whatever their gender. The couple keeps Player 1&apos;s number, category and
           base price. Only pending solo players are listed. You can split them again from the couple&apos;s card until
-          they go to auction.
+          they go to auction. Merging frees a player slot on your plan; splitting later needs a free one again.
         </p>
       </div>
     </FormModal>

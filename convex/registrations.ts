@@ -59,10 +59,22 @@ const RELOAD = "Reload the page and try again.";
 
 const duplicateKey = (name: string, phone: string | undefined) => `${name.trim().toLowerCase()}|${phone ?? ""}`;
 
-/** Normalised phone of a stored player, tolerating legacy formats. */
-function playerPhone(p: Doc<"players">): string | undefined {
-  const phone = normalizePhone(p.phoneNumber);
-  return phone.ok ? phone.phone : p.phoneNumber;
+/** A stored phone normalised, tolerating legacy formats. */
+function storedPhone(phoneNumber: string | undefined): string | undefined {
+  const phone = normalizePhone(phoneNumber);
+  return phone.ok ? phone.phone : phoneNumber;
+}
+
+/**
+ * The people a player row stands for, as duplicate keys. A couple merged from
+ * two solo players (players:mergeCouple) is named "Ravi & Priya" under Ravi's
+ * phone, so each member is matched by their own name and phone too.
+ */
+function playerKeys(p: Doc<"players">): string[] {
+  const keys = [duplicateKey(p.name, storedPhone(p.phoneNumber))];
+  if (p.mergedFrom) keys.push(duplicateKey(p.mergedFrom.name, storedPhone(p.phoneNumber)));
+  if (p.mergedFrom && p.partner?.name) keys.push(duplicateKey(p.partner.name, storedPhone(p.partner.phoneNumber)));
+  return keys;
 }
 
 /** A file a registrant uploaded through getUploadSignature (AUDIT 2026-11 SEC-004). */
@@ -354,15 +366,22 @@ export const submit = mutation({
         success: true as const,
         alreadyRegistered: true as const,
         registrationId: existing._id,
-        needsPayment: existing.status === "pending_payment",
+        needsPayment: canPay(existing),
         fee: existing.fee,
       };
     }
-    const playersWithPhone = await ctx.db
-      .query("players")
-      .withIndex("by_tournament_phone", (q) => q.eq("tournamentId", tournamentId).eq("phoneNumber", phoneNumber))
-      .collect();
-    if (existing || playersWithPhone.some((p) => duplicateKey(p.name, playerPhone(p)) === key)) {
+    // Players on this phone, as themselves or as a merged couple's partner.
+    const [playersWithPhone, partnersWithPhone] = await Promise.all([
+      ctx.db
+        .query("players")
+        .withIndex("by_tournament_phone", (q) => q.eq("tournamentId", tournamentId).eq("phoneNumber", phoneNumber))
+        .collect(),
+      ctx.db
+        .query("players")
+        .withIndex("by_tournament_partner_phone", (q) => q.eq("tournamentId", tournamentId).eq("partner.phoneNumber", phoneNumber))
+        .collect(),
+    ]);
+    if (existing || [...playersWithPhone, ...partnersWithPhone].some((p) => playerKeys(p).includes(key))) {
       throw new ConvexError(`${fields.name.trim()} is already registered for this tournament`);
     }
     if (samePhone.filter((r) => r.createdAt > now - DAY_MS).length >= MAX_PER_PHONE_PER_DAY) {
@@ -415,13 +434,6 @@ export const submit = mutation({
 /** Checkouts a registrant may open; more than this is abuse, not a retry. */
 const MAX_ORDERS_PER_REGISTRATION = 10;
 
-/**
- * Record a Razorpay order the registrant is paying (called by
- * app/api/registrations/order). Public: the registrant has no account. Safe
- * because only the signed webhook can mark it paid, and only at this amount.
- * Every order is kept (AUDIT 2026-10 P1-8): opening checkout twice and paying
- * the first must still find the registration.
- */
 /** Still owes the fee: unpaid, or approved before paying (paymentPending). */
 function owesFee(registration: Doc<"registrations">): boolean {
   return registration.status === "pending_payment" || (registration.status === "approved" && registration.paymentPending === true);
@@ -437,6 +449,13 @@ function paidPatch(registration: Doc<"registrations">) {
   return registration.status === "approved" ? { paymentPending: undefined } : { status: "paid" as const };
 }
 
+/**
+ * Record a Razorpay order the registrant is paying (called by
+ * app/api/registrations/order). Public: the registrant has no account. Safe
+ * because only the signed webhook can mark it paid, and only at this amount.
+ * Every order is kept (AUDIT 2026-10 P1-8): opening checkout twice and paying
+ * the first must still find the registration.
+ */
 export const recordOrder = mutation({
   args: { registrationId: v.id("registrations"), razorpayOrderId: v.string(), amount: v.number() },
   handler: async (ctx, args) => {
@@ -653,10 +672,12 @@ export const list = query({
       const key = duplicateKey(r.name, r.phoneNumber);
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-    const playerKeys = new Set(players.filter((p) => !rows.some((r) => r.playerId === p._id)).map((p) => duplicateKey(p.name, playerPhone(p))));
+    // Only entries not yet approved are flagged, so a player approved from one
+    // of these rows never flags that row.
+    const onRoster = new Set(players.flatMap(playerKeys));
     return rows.map((r) => {
       const key = duplicateKey(r.name, r.phoneNumber);
-      return { ...r, duplicate: r.status !== "approved" && r.status !== "rejected" && ((counts.get(key) ?? 0) > 1 || playerKeys.has(key)) };
+      return { ...r, duplicate: r.status !== "approved" && r.status !== "rejected" && ((counts.get(key) ?? 0) > 1 || onRoster.has(key)) };
     });
   },
 });
@@ -703,7 +724,7 @@ async function loadRoster(ctx: MutationCtx, tournamentId: Id<"tournaments">): Pr
     .withIndex("by_tournament", (q) => q.eq("tournamentId", tournamentId))
     .collect();
   return {
-    keys: new Set(players.map((p) => duplicateKey(p.name, playerPhone(p)))),
+    keys: new Set(players.flatMap(playerKeys)),
     count: players.length,
     nextPlayerNumber: players.reduce((max, p) => Math.max(max, p.playerNumber || 0), 0) + 1,
   };
@@ -936,8 +957,29 @@ export const unreject = mutation({
     if (!registration) throw new ConvexError("Registration not found");
     const admin = await requireTournamentRole(ctx, registration.tournamentId, REVIEW_REGISTRATIONS);
     if (registration.status !== "rejected") throw new ConvexError("This registration isn't rejected");
-    const status = statusBeforeRejection(registration);
-    await ctx.db.patch(registration._id, { status, rejectReason: undefined, statusBeforeReject: undefined, reviewedAt: undefined });
+    let status = statusBeforeRejection(registration);
+    // A Razorpay payment that came in while rejected was held as refund due.
+    // Going back to unpaid, it is the fee, so apply it instead of asking again.
+    let appliedPayment: string | undefined;
+    if (status === "pending_payment") {
+      const orders = await ctx.db
+        .query("registrationOrders")
+        .withIndex("by_registration", (q) => q.eq("registrationId", registration._id))
+        .take(MAX_ORDERS_PER_REGISTRATION);
+      const held = orders.find((o) => o.refundDue && o.status === "paid" && o.amount === registration.fee * 100 && o.paymentRef);
+      if (held) {
+        status = "paid";
+        appliedPayment = held.paymentRef;
+        await ctx.db.patch(held._id, { refundDue: undefined });
+      }
+    }
+    await ctx.db.patch(registration._id, {
+      status,
+      rejectReason: undefined,
+      statusBeforeReject: undefined,
+      reviewedAt: undefined,
+      ...(appliedPayment ? { paymentMethod: "razorpay" as const, paymentRef: appliedPayment } : {}),
+    });
     await logAdminAction(ctx, {
       userId: admin._id,
       userEmail: admin.email,
@@ -945,7 +987,7 @@ export const unreject = mutation({
       targetType: "registration",
       targetId: registration._id,
       previousData: { status: "rejected", rejectReason: registration.rejectReason },
-      newData: { name: registration.name, status },
+      newData: { name: registration.name, status, ...(appliedPayment ? { appliedPayment } : {}) },
       tournamentId: registration.tournamentId,
     });
     return { success: true, status };

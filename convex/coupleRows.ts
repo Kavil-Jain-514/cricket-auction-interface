@@ -108,12 +108,21 @@ export async function separateCouple(
   const { playerId: _oldId, registrationId, ...saved } = merged.partnerPlayer;
   const numberTaken = players.some((p) => p.playerNumber === saved.playerNumber);
   const nextNumber = players.reduce((max, p) => Math.max(max, p.playerNumber || 0), 0) + 1;
-  // Edits made to the partner while merged win over the saved copy.
-  const { name, photoUrl, gender, ...partnerFields } = couple.partner;
+  // Edits made to the partner while merged win over the saved copy. The
+  // fields the couple carries are taken from it as they are, so one cleared
+  // while merged stays cleared (spreading would bring the saved value back).
+  const { name, photoUrl, gender } = couple.partner;
+  const partner = couple.partner;
   const now = Date.now();
   const partnerId = await ctx.db.insert("players", {
     ...saved,
-    ...partnerFields,
+    phoneNumber: partner.phoneNumber ?? saved.phoneNumber,
+    age: partner.age,
+    role: partner.role,
+    battingBowlingHand: partner.battingBowlingHand,
+    tshirtSize: partner.tshirtSize,
+    jerseyNumber: partner.jerseyNumber,
+    ranking: partner.ranking,
     originalId: partnerKey(merged),
     name: name ?? saved.name,
     photoUrl: photoUrl ?? saved.photoUrl,

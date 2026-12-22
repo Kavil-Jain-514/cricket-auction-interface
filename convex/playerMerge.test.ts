@@ -326,6 +326,34 @@ describe("players.splitCouple", () => {
     expect((await get(t, partnerId))?.playerNumber).toBe(3);
   });
 
+  test("a partner field cleared while merged stays cleared after the split (P3-10)", async () => {
+    const t = newTest();
+    const { male, female } = await setup(t);
+    await asAdmin(t).mutation(api.players.mergeCouple, { playerId: male, partnerPlayerId: female });
+    await asAdmin(t).mutation(api.players.update, {
+      id: male,
+      partner: { phoneNumber: "9123456780", role: ["Bowler"], battingBowlingHand: "Left-handed", ranking: 9 },
+    });
+    const { partnerId } = await asAdmin(t).mutation(api.players.splitCouple, { playerId: male });
+    const priya = await get(t, partnerId);
+    expect(priya).toMatchObject({ name: "Priya", phoneNumber: "9123456780", ranking: 9 });
+    expect(priya?.age).toBeUndefined();
+    expect(priya?.tshirtSize).toBeUndefined();
+    expect(priya?.jerseyNumber).toBeUndefined();
+    // Fields the couple doesn't carry come back from before the merge.
+    expect(priya).toMatchObject({ jerseyName: "PRIYA", consentWhatsApp: true });
+  });
+
+  test("a full plan: split says a free player slot is needed (P3-16)", async () => {
+    const t = newTest();
+    const { tournamentId, male, female } = await setup(t);
+    await asAdmin(t).mutation(api.players.mergeCouple, { playerId: male, partnerPlayerId: female });
+    await t.run((ctx) => ctx.db.patch(tournamentId, { plan: { tier: "free", maxTeams: 4, maxPlayers: 1 } }));
+    await expect(asAdmin(t).mutation(api.players.splitCouple, { playerId: male })).rejects.toThrow(
+      /Splitting needs a free player slot.*allows 1 player.*Remove a player or upgrade/,
+    );
+  });
+
   test("refuses a couple that wasn't merged or has been in the auction", async () => {
     const t = newTest();
     const { tournamentId, teamId, male, female } = await setup(t);
