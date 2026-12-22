@@ -3,6 +3,7 @@
 // shared by the forms, CoupleDetails and the workbook / PDF exports, so they
 // all describe a couple the same way. Standard tournaments never call these.
 import type { Partner } from '@/convex/validation';
+import { isMergedCouple } from '@/convex/coupleEntries';
 
 export type TournamentFormat = 'standard' | 'couple';
 
@@ -51,7 +52,7 @@ export function coupleMemberGenders(entry: {
   gender?: 'male' | 'female';
   partner?: { gender?: 'male' | 'female'; name?: string };
 }): { first: string; second: string } {
-  const merged = entry.partner?.name !== undefined;
+  const merged = isMergedCouple(entry);
   return {
     first: entry.gender ? GENDER_LABEL[entry.gender] : merged ? '' : GENDER_LABEL.male,
     second: entry.partner?.gender ? GENDER_LABEL[entry.partner.gender] : merged ? '' : GENDER_LABEL.female,

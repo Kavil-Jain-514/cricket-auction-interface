@@ -5,9 +5,21 @@
 /** A couple that registered together, a couple merged from two solos (its partner has a name), or a solo. */
 export type CoupleEntryKind = "couple" | "merged" | "solo";
 
+/**
+ * A couple merged from two solo players (players:mergeCouple). Its partner's
+ * name is set only by merging (players:create and players:update refuse it
+ * otherwise), so it is the marker viewers can see: `mergedFrom`, the server's
+ * record of the merge, is stripped for them (toPublicPlayer).
+ */
+export function isMergedCouple<T extends { partner?: { name?: string } }>(
+  entry: T,
+): entry is T & { partner: NonNullable<T["partner"]> & { name: string } } {
+  return entry.partner?.name !== undefined;
+}
+
 export function coupleEntryKind(entry: { partner?: { name?: string } }): CoupleEntryKind {
   if (!entry.partner) return "solo";
-  return entry.partner.name !== undefined ? "merged" : "couple";
+  return isMergedCouple(entry) ? "merged" : "couple";
 }
 
 /**
