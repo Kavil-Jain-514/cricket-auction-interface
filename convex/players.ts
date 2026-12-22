@@ -101,6 +101,7 @@ export async function insertValidatedPlayer(
   const { count, nextPlayerNumber } = roster ?? (await rosterNumbers(ctx, tournament._id));
   assertPlayerCapacity(tournament, count, 1);
 
+  const now = Date.now();
   return await ctx.db.insert("players", {
     tournamentId: tournament._id,
     name: fields.name,
@@ -120,8 +121,9 @@ export async function insertValidatedPlayer(
     ranking: fields.ranking,
     partner: format.partner,
     auctionStatus: "pending",
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    // One clock read: updatedAt > createdAt means staff changed the player.
+    createdAt: now,
+    updatedAt: now,
   });
 }
 

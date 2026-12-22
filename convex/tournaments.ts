@@ -199,12 +199,16 @@ export const getById = query({
  * Name, tournament logo, organisation logo and sponsors, for the broadcast
  * overlay (no sign-in) and the player/team PDFs. Identity-free so every viewer
  * shares one cached result; kept out of auctions:getAuctionRoster because it
- * never changes during an auction. Null for a missing or deactivated tournament.
+ * never changes during an auction. Null for a missing or deactivated tournament,
+ * or an id that isn't a tournament's.
  */
 export const getBranding = query({
-  args: { tournamentId: v.id("tournaments") },
+  // A string, not v.id: the auction QR page passes ?tournament= from its link
+  // as is, and a mangled id should show the QR without branding, not fail.
+  args: { tournamentId: v.string() },
   handler: async (ctx, args) => {
-    const tournament = await ctx.db.get(args.tournamentId);
+    const tournamentId = ctx.db.normalizeId("tournaments", args.tournamentId);
+    const tournament = tournamentId ? await ctx.db.get(tournamentId) : null;
     if (!tournament || tournament.isActive === false) return null;
     return {
       name: tournament.name,
