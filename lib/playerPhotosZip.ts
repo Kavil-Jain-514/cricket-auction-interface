@@ -6,6 +6,7 @@
 // - Google Drive links (player import): full size instead of the stored 400 px.
 import { Zip, ZipPassThrough } from "fflate";
 import { coupleMemberNames } from "@/lib/couple";
+import { isMergedCouple } from "@/convex/coupleEntries";
 import { fetchWithTimeout, isCloudinaryImage, mapWithConcurrency } from "@/lib/pdfImages";
 
 const CONCURRENCY = 4;
@@ -46,7 +47,7 @@ export function playerPhotoFiles(players: readonly PhotoSourcePlayer[]): PhotoFi
   const used = new Set<string>();
   const ordered = [...players].sort((a, b) => (a.playerNumber ?? Infinity) - (b.playerNumber ?? Infinity) || 0);
   return ordered.flatMap((p) => {
-    const merged = p.partner?.name !== undefined;
+    const merged = isMergedCouple(p);
     const first = merged ? (coupleMemberNames(p)?.first ?? p.mergedFrom?.name ?? p.name) : p.name;
     const photos = [
       { name: first, url: p.photoUrl },

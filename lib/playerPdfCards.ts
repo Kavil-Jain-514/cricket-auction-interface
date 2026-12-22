@@ -7,7 +7,7 @@
 // couples (a row each), then solos; every card gives each member's own rank
 // and the couple's combined rank (coupleRank).
 import { coupleMemberGenders, coupleMemberNames } from "@/lib/couple";
-import { coupleEntryKind, coupleRank, orderForCouplePdf } from "@/convex/coupleEntries";
+import { coupleEntryKind, coupleRank, isMergedCouple, orderForCouplePdf } from "@/convex/coupleEntries";
 
 /** The player fields the PDF reads (players:listByTournament, staff view). */
 export interface PdfSourcePlayer {
@@ -63,7 +63,7 @@ export interface PdfPlayerCard {
 export function entryRankText(entry: Pick<PdfSourcePlayer, "name" | "ranking" | "gender" | "partner">): string | undefined {
   const partner = entry.partner;
   if (!partner) return entry.ranking !== undefined ? `Rank ${entry.ranking}` : undefined;
-  const merged = partner.name !== undefined;
+  const merged = isMergedCouple({ partner });
   const genders = coupleMemberGenders(entry);
   const names = merged ? coupleMemberNames({ name: entry.name, partner }) : null;
   const label = (which: "first" | "second") =>
