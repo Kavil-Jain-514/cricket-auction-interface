@@ -479,6 +479,30 @@ describe("registrations.unapprove and merged couples", () => {
   });
 });
 
+describe("players.deletePlayer and merged couples (AUDIT 2026-12 F-02)", () => {
+  test("refused: deleting the couple would silently delete the second player too", async () => {
+    const t = newTest();
+    const { male, female, registrationId } = await setup(t);
+    await asAdmin(t).mutation(api.players.mergeCouple, { playerId: male, partnerPlayerId: female });
+
+    await expect(asAdmin(t).mutation(api.players.deletePlayer, { id: male })).rejects.toThrow(/Split the couple first/);
+
+    expect(await get(t, male)).toMatchObject({ name: "Ravi & Priya", mergedFrom: { partnerPlayer: { name: "Priya" } } });
+    expect(await get(t, registrationId)).toMatchObject({ status: "approved", playerId: male });
+  });
+
+  test("after a split, each player can be deleted on their own", async () => {
+    const t = newTest();
+    const { male, female } = await setup(t);
+    await asAdmin(t).mutation(api.players.mergeCouple, { playerId: male, partnerPlayerId: female });
+    const { partnerId } = await asAdmin(t).mutation(api.players.splitCouple, { playerId: male });
+
+    await asAdmin(t).mutation(api.players.deletePlayer, { id: male });
+    expect(await get(t, male)).toBeNull();
+    expect(await get(t, partnerId)).toMatchObject({ name: "Priya" });
+  });
+});
+
 describe("one marker for a merged couple (AUDIT 2026-12 F-05)", () => {
   const registeredCouple = {
     name: "Amit & Neha",

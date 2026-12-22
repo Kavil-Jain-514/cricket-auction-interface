@@ -559,6 +559,14 @@ export const deletePlayer = mutation({
       throw new ConvexError("Cannot delete player currently in auction");
     }
 
+    // The second player of a merged couple exists only on this row: deleting it
+    // would remove them too, with both registrations left pointing at nothing.
+    if (player.mergedFrom) {
+      throw new ConvexError(
+        `${player.name} is a merged couple. Split the couple first, then delete the player you want to remove.`,
+      );
+    }
+
     // Unlink from any team that had this player as captain (the denormalized
     // captain display fields are kept, matching manual-entry behavior)
     const teams = await ctx.db

@@ -1435,6 +1435,41 @@ describe("approve before payment, unapprove, unreject", () => {
     expect(await t.withIdentity(OWNER).query(api.registrations.listRefundsDue, { tournamentId })).toHaveLength(0);
   });
 
+  test("a checkout paid over a waiting screenshot keeps the screenshot for review as a possible double payment (AUDIT 2026-12 F-01)", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId, id } = await approvedWithProof(t);
+    const asOwner = t.withIdentity(OWNER);
+    await t.mutation(api.registrations.recordOrder, { registrationId: id, razorpayOrderId: "o1", amount: 30_000 });
+    await t.mutation(api.registrations.submitPaymentProof, { registrationId: id, proofUrl: PROOF });
+
+    await paid(t, "o1", "pay_1", 30_000, id);
+
+    // The verified payment is the fee; the screenshot still needs a look.
+    expect(await reg(t, id)).toMatchObject({ status: "approved", paymentMethod: "razorpay", paymentProofUrl: PROOF, possibleDoublePayment: true });
+    expect(await asOwner.query(api.registrations.summary, { tournamentId })).toMatchObject({ ready: 1 });
+
+    await expect(t.withIdentity(OTHER).mutation(api.registrations.clearPossibleDoublePayment, { registrationId: id })).rejects.toThrow(/access/);
+    await asOwner.mutation(api.registrations.clearPossibleDoublePayment, { registrationId: id });
+    expect((await reg(t, id)).possibleDoublePayment).toBeUndefined();
+    expect(await asOwner.query(api.registrations.summary, { tournamentId })).toMatchObject({ ready: 0 });
+    const log = (await t.run((ctx) => ctx.db.query("auditLogs").collect())).find((l) => l.action === "clear_possible_double_payment");
+    expect(log?.previousData).toMatchObject({ paymentRef: "pay_1", paymentProofUrl: PROOF });
+    await expect(asOwner.mutation(api.registrations.clearPossibleDoublePayment, { registrationId: id })).rejects.toThrow(/Nothing to check/);
+  });
+
+  test("a checkout paid with no screenshot waiting raises no double-payment flag", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId, id } = await approvedWithProof(t);
+    await t.mutation(api.registrations.recordOrder, { registrationId: id, razorpayOrderId: "o1", amount: 30_000 });
+
+    await paid(t, "o1", "pay_1", 30_000, id);
+
+    const r = await reg(t, id);
+    expect(r).toMatchObject({ status: "approved", paymentMethod: "razorpay" });
+    expect(r.possibleDoublePayment).toBeUndefined();
+    expect(await t.withIdentity(OWNER).query(api.registrations.summary, { tournamentId })).toMatchObject({ ready: 0 });
+  });
+
   test("unapprove with a screenshot waiting goes back to Ready for review, like any QR payment", async () => {
     const t = convexTest(schema, modules);
     const { id } = await approvedWithProof(t);
