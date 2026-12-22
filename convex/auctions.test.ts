@@ -889,7 +889,9 @@ describe("bid timer — advisory countdown (X5)", () => {
       teamId: teamA,
       amount: 100_000,
     });
-    const after = Date.now();
+    // A transaction's clock never runs behind the last commit, so it can be a
+    // millisecond ahead of the wall clock: take the bound from one.
+    const after = await t.run(async () => Date.now());
     const first = (await t.run((ctx) => ctx.db.get(roomId)))!.bidTimerEndsAt!;
     expect(first).toBeGreaterThanOrEqual(before + 45_000);
     expect(first).toBeLessThanOrEqual(after + 45_000);
@@ -924,7 +926,10 @@ describe("bid timer — advisory countdown (X5)", () => {
     });
     const endsAt = (await t.run((ctx) => ctx.db.get(roomId)))!.bidTimerEndsAt!;
     expect(endsAt).toBeGreaterThanOrEqual(before + 30_000);
-    expect(endsAt).toBeLessThanOrEqual(Date.now() + 30_000);
+    // A transaction's clock never runs behind the last commit, so it can be a
+    // millisecond ahead of the wall clock: take the bound from one.
+    const after = await t.run(async () => Date.now());
+    expect(endsAt).toBeLessThanOrEqual(after + 30_000);
   });
 
   test("timer 0 (off): a bid writes nothing to the room", async () => {

@@ -6,7 +6,8 @@
 // - Google Drive links (player import): full size instead of the stored 400 px.
 import { Zip, ZipPassThrough } from "fflate";
 import { coupleMemberNames } from "@/lib/couple";
-import { isCloudinaryImage, mapWithConcurrency } from "@/lib/pdfImages";
+import { isMergedCouple } from "@/convex/coupleEntries";
+import { fetchWithTimeout, isCloudinaryImage, mapWithConcurrency } from "@/lib/pdfImages";
 
 const CONCURRENCY = 4;
 const GOOGLE_SIZE = /=[swh]\d+$/;
@@ -46,7 +47,7 @@ export function playerPhotoFiles(players: readonly PhotoSourcePlayer[]): PhotoFi
   const used = new Set<string>();
   const ordered = [...players].sort((a, b) => (a.playerNumber ?? Infinity) - (b.playerNumber ?? Infinity) || 0);
   return ordered.flatMap((p) => {
-    const merged = p.partner?.name !== undefined;
+    const merged = isMergedCouple(p);
     const first = merged ? (coupleMemberNames(p)?.first ?? p.mergedFrom?.name ?? p.name) : p.name;
     const photos = [
       { name: first, url: p.photoUrl },
@@ -70,9 +71,9 @@ export interface LoadedPhoto {
   reduced: boolean;
 }
 
-async function fetchImage(url: string): Promise<Blob | null> {
+async function fetchImage(url: string, timeoutMs?: number): Promise<Blob | null> {
   try {
-    const response = await fetch(url);
+    const response = await fetchWithTimeout(url, timeoutMs);
     if (!response.ok) return null;
     const blob = await response.blob();
     return blob.type.startsWith("image/") ? blob : null;
@@ -81,12 +82,12 @@ async function fetchImage(url: string): Promise<Blob | null> {
   }
 }
 
-async function fetchThroughProxy(url: string): Promise<Blob | null> {
+async function fetchThroughProxy(url: string, timeoutMs?: number): Promise<Blob | null> {
   try {
-    const response = await fetch(`/api/image-proxy?url=${encodeURIComponent(url)}`);
+    const response = await fetchWithTimeout(`/api/image-proxy?url=${encodeURIComponent(url)}`, timeoutMs);
     if (!response.ok) return null;
     const { dataUrl } = (await response.json()) as { dataUrl?: string };
-    return dataUrl ? await fetchImage(dataUrl) : null;
+    return dataUrl ? await fetchImage(dataUrl, timeoutMs) : null;
   } catch {
     return null;
   }
@@ -97,15 +98,18 @@ async function fetchThroughProxy(url: string): Promise<Blob | null> {
  * without CORS). The proxy can't return very large files, so a Google photo
  * that fails there is asked for once more at 2000 px.
  */
-export async function loadOriginalPhoto(url: string): Promise<LoadedPhoto | null> {
+export async function loadOriginalPhoto(
+  url: string,
+  { timeoutMs }: { timeoutMs?: number } = {},
+): Promise<LoadedPhoto | null> {
   const original = originalPhotoUrl(url);
-  const direct = await fetchImage(original);
+  const direct = await fetchImage(original, timeoutMs);
   if (direct) return { blob: direct, reduced: false };
   if (isCloudinaryImage(url)) return null;
-  const proxied = await fetchThroughProxy(original);
+  const proxied = await fetchThroughProxy(original, timeoutMs);
   if (proxied) return { blob: proxied, reduced: false };
   if (!original.endsWith("=s0")) return null;
-  const smaller = await fetchThroughProxy(original.replace(/=s0$/, "=s2000"));
+  const smaller = await fetchThroughProxy(original.replace(/=s0$/, "=s2000"), timeoutMs);
   return smaller && { blob: smaller, reduced: true };
 }
 

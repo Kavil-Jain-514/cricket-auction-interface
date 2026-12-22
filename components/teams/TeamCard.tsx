@@ -13,6 +13,7 @@ import { TeamDetailsModal } from './TeamDetailsModal';
 import { TeamOwnersModal } from './TeamOwnersModal';
 import { useMutation } from 'convex/react';
 import { toast } from 'sonner';
+import { reportAppError } from '@/lib/errorReports';
 import { TeamLogo } from '@/components/ui/team-logo';
 import { generateTeamPdf } from '@/lib/generateTeamPdf';
 import { buildTeamPdfPlayers } from '@/lib/teamPdfPlayers';
@@ -93,6 +94,7 @@ export function TeamCard({ team, tournamentId, isAuctionLive }: TeamCardProps) {
       });
       toast.success('PDF downloaded successfully');
     } catch (error) {
+      reportAppError('pdf:team', error);
       toast.error(getErrorMessage(error, 'Failed to generate PDF'));
     }
   };
@@ -121,6 +123,7 @@ export function TeamCard({ team, tournamentId, isAuctionLive }: TeamCardProps) {
       });
       toast.success('Team sheet downloaded');
     } catch (error) {
+      reportAppError('pdf:teamSheet', error);
       toast.error(getErrorMessage(error, 'Failed to generate the team sheet'));
     }
   };

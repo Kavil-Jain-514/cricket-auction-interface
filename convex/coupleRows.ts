@@ -155,33 +155,65 @@ export async function separateCouple(
  * so each sale goes back to the entry it was made for. Couples merged since
  * are split and couples split since are merged again; both keep edits made
  * since. A couple of two players added after the snapshot is left alone.
+ *
+ * The players (and, if anything is merged, the teams) are read once and kept
+ * current in memory: reading them again per couple would scan the tournament
+ * once per couple and could pass Convex's per-transaction read limit
+ * (AUDIT 2026-12 F-03; snapshots.ts restoreSize counts this pass). Like
+ * players:mergeCouple, a re-merged couple is never left a team's captain
+ * (F-04). Splits may take the tournament past its plan's player limit: they
+ * put back players who were there in the snapshot, and applySnapshot reports it.
  */
 export async function restoreCouples(
   ctx: MutationCtx,
   tournament: Doc<"tournaments">,
   snapshotPlayers: ReadonlyArray<Doc<"players">>,
 ): Promise<void> {
-  const load = () =>
-    ctx.db
-      .query("players")
-      .withIndex("by_tournament", (q) => q.eq("tournamentId", tournament._id))
-      .collect();
   const pairOf = (p: Doc<"players">) => (p.mergedFrom ? `${playerKey(p)}+${partnerKey(p.mergedFrom)}` : null);
 
   const snapshotRows = new Map(snapshotPlayers.map((p) => [playerKey(p), p]));
   const snapshotKeys = new Set(snapshotPlayers.flatMap((p) => [playerKey(p), ...(p.mergedFrom ? [partnerKey(p.mergedFrom)] : [])]));
   const snapshotPairs = new Set(snapshotPlayers.map(pairOf));
 
-  let players = await load();
-  for (const couple of players) {
+  const rows = new Map<PlayerId, Doc<"players">>(
+    (
+      await ctx.db
+        .query("players")
+        .withIndex("by_tournament", (q) => q.eq("tournamentId", tournament._id))
+        .collect()
+    ).map((p) => [p._id, p]),
+  );
+  const reread = async (id: PlayerId) => {
+    const row = await ctx.db.get(id);
+    if (row) rows.set(id, row);
+    else rows.delete(id);
+  };
+
+  for (const couple of [...rows.values()]) {
     const { partner, mergedFrom } = couple;
     if (!partner || !mergedFrom || snapshotPairs.has(pairOf(couple))) continue;
     if (!snapshotKeys.has(playerKey(couple)) && !snapshotKeys.has(partnerKey(mergedFrom))) continue;
-    await separateCouple(ctx, { ...couple, partner, mergedFrom }, tournament, await load());
+    const partnerId = await separateCouple(ctx, { ...couple, partner, mergedFrom }, tournament, [...rows.values()]);
+    await reread(couple._id);
+    await reread(partnerId);
   }
 
-  players = await load();
-  const current = new Map(players.map((p) => [playerKey(p), p]));
+  let teams: Doc<"teams">[] | null = null;
+  const loadTeams = async () =>
+    (teams ??= await ctx.db
+      .query("teams")
+      .withIndex("by_tournament", (q) => q.eq("tournamentId", tournament._id))
+      .collect());
+  /** A couple is never a team's captain (players:mergeCouple refuses both members). */
+  const clearCaptaincy = async (ids: PlayerId[]) => {
+    for (const team of await loadTeams()) {
+      if (!team.captainPlayerId || !ids.includes(team.captainPlayerId)) continue;
+      await ctx.db.patch(team._id, { captainPlayerId: undefined, updatedAt: Date.now() });
+      team.captainPlayerId = undefined;
+    }
+  };
+
+  const current = new Map([...rows.values()].map((p) => [playerKey(p), p]));
   for (const row of snapshotRows.values()) {
     if (!row.mergedFrom) continue;
     const first = current.get(playerKey(row));
@@ -190,16 +222,12 @@ export async function restoreCouples(
     // Either has been given another partner by hand since: merging would erase them.
     if (first.partner || second?.partner) continue;
     if (second) {
-      const teams = await ctx.db
-        .query("teams")
-        .withIndex("by_tournament", (q) => q.eq("tournamentId", tournament._id))
-        .collect();
-      for (const team of teams.filter((t) => t.captainPlayerId === second._id)) {
-        await ctx.db.patch(team._id, { captainPlayerId: undefined, updatedAt: Date.now() });
-      }
+      await clearCaptaincy([first._id, second._id]);
       await joinCouple(ctx, first, second);
+      current.delete(partnerKey(row.mergedFrom));
     } else {
       // The second player was deleted since: the snapshot's copy is all there is.
+      await clearCaptaincy([first._id]);
       await ctx.db.patch(first._id, {
         name: row.name,
         gender: row.gender,

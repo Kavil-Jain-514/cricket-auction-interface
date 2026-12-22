@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { reportAppError } from '@/lib/errorReports';
 import Link from 'next/link';
 import { getErrorMessage } from '@/lib/utils';
 
@@ -14,6 +15,7 @@ export default function AppError({
 }) {
   useEffect(() => {
     console.error('Page error:', error);
+    reportAppError('error-boundary:page', error);
   }, [error]);
 
   return (

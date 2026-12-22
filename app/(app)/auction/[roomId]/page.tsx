@@ -43,6 +43,7 @@ import { bidTimerSeconds, categoryFor, incrementFor } from '@/convex/bidRules';
 import { CoupleDetails } from '@/components/players/CoupleDetails';
 import { PlayerPhotos } from '@/components/players/PlayerPhotos';
 import { isCoupleFormat } from '@/lib/couple';
+import { createReleaseTimer } from '@/lib/releaseTimer';
 
 // Lazy-load heavy components that are only used conditionally
 const PlayerResultPopup = dynamic(() => import('@/components/auction/PlayerResultPopup').then(m => ({ default: m.PlayerResultPopup })), { ssr: false });
@@ -258,6 +259,9 @@ export default function AuctionPage({ params }: AuctionPageProps) {
   }), [liveData]);
 
   const [bidding, setBidding] = useState<Id<"teams"> | null>(null);
+  // Releases the short bid lock below; one tracked timer, cancelled on unmount.
+  const [bidRelease] = useState(() => createReleaseTimer(300, () => setBidding(null)));
+  useEffect(() => () => bidRelease.cancel(), [bidRelease]);
   const [showResult, setShowResult] = useState(false);
   const [customBidAmounts, setCustomBidAmounts] = useState<Record<string, number>>({});
   const [showPlayerManager, setShowPlayerManager] = useState(false);
@@ -610,7 +614,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
     setBidding(teamId);
 
     // Clear bidding state after a short delay (allows quick successive bids from different teams)
-    setTimeout(() => setBidding(null), 300);
+    bidRelease.start();
 
     try {
       const res = await placeBid({
@@ -631,7 +635,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
       reportError('auctions:placeBid', error);
       toast.error(getErrorMessage(error, "Failed to place bid"));
     }
-  }, [bidding, auctionData?.auctionRoom?.status, placeBid, auctionRoomId, expectedState, reportError]);
+  }, [bidding, bidRelease, auctionData?.auctionRoom?.status, placeBid, auctionRoomId, expectedState, reportError]);
 
 
   const handleNextPlayer = useCallback(async () => {
@@ -647,6 +651,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
         reason?: string;
         stalled?: boolean;
         enteredUnsoldRound?: boolean;
+        leftOverSolos?: string[];
       };
 
       if (res.success === false) {
@@ -654,6 +659,12 @@ export default function AuctionPage({ params }: AuctionPageProps) {
         if (res.reason && !res.reason.includes("already in auction")) {
           toast.error(res.reason);
         }
+      } else if (res.completed && res.leftOverSolos?.length) {
+        // Every squad filled up with solos nobody merged still in the pool.
+        toast.success(
+          `Auction completed: every squad is full. Not in a couple, so not auctioned: ${res.leftOverSolos.join(", ")}.`,
+          { duration: 15_000 },
+        );
       } else if (res.completed) {
         toast.success("Auction completed! All players have been auctioned.");
       }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { reportAppError } from '@/lib/errorReports';
 
 const RETRY_MS = 5000;
 
@@ -17,6 +18,7 @@ export default function OverlayError({
 }) {
   useEffect(() => {
     console.error('Overlay error:', error);
+    reportAppError('error-boundary:overlay', error);
     const retry = setTimeout(reset, RETRY_MS);
     return () => clearTimeout(retry);
   }, [error, reset]);

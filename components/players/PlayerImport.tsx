@@ -8,6 +8,7 @@ import { Id } from '@/convex/_generated/dataModel';
 import { Upload, FileSpreadsheet, CheckCircle, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
+import { reportAppError } from '@/lib/errorReports';
 import * as XLSX from 'xlsx';
 import { formatCurrency, getErrorMessage, PLAYER_ROLES } from '@/lib/utils';
 import type { PlayerCategory } from '@/convex/bidRules';
@@ -346,7 +347,8 @@ export function PlayerImport({ tournamentId, onComplete }: PlayerImportProps) {
       XLSX.utils.book_append_sheet(workbook, worksheet, 'Players');
       XLSX.writeFile(workbook, 'player_import_template.xlsx');
       toast.success('Template downloaded');
-    } catch {
+    } catch (error) {
+      reportAppError('xlsx:importTemplate', error);
       toast.error('Failed to download template');
     }
   }, []);
