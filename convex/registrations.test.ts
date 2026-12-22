@@ -1051,6 +1051,57 @@ describe("couple tournaments", () => {
     expect(stored?.partner).toEqual(partner());
   });
 
+  /** Two solo players the organiser added by hand, merged into one couple. */
+  async function mergedByOrganiser(t: ReturnType<typeof convexTest>) {
+    const { tournamentId } = await setup(t, { format: "couple" });
+    const asOwner = t.withIdentity(OWNER);
+    const solo = (name: string, phoneNumber: string, gender: "male" | "female") =>
+      asOwner.mutation(api.players.create, {
+        tournamentId, name, phoneNumber, gender, ranking: 8, age: 24, role: ["Bowler"], battingBowlingHand: "Right-handed",
+      });
+    const ravi = await solo("Ravi Kumar", "9876543210", "male");
+    const priya = await solo("Priya Shah", "9123456780", "female");
+    await asOwner.mutation(api.players.mergeCouple, { playerId: ravi, partnerPlayerId: priya });
+    return { tournamentId, asOwner };
+  }
+  const soloEntry = (over: Record<string, unknown>) => entry({ ranking: 8, gender: "female", ...over });
+
+  test("neither member of a merged couple can register again", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await mergedByOrganiser(t);
+    await expect(
+      t.mutation(api.registrations.submit, { tournamentId, ...soloEntry({ name: "Priya Shah", phoneNumber: "9123456780" }) }),
+    ).rejects.toThrow(/Priya Shah is already registered/);
+    await expect(
+      t.mutation(api.registrations.submit, { tournamentId, ...soloEntry({ name: "ravi kumar", phoneNumber: "9876543210", gender: "male" }) }),
+    ).rejects.toThrow(/already registered/);
+    expect(await registrations(t)).toHaveLength(0);
+    // Someone else on the partner's phone (a parent registering a child) still can.
+    await expect(
+      t.mutation(api.registrations.submit, { tournamentId, ...soloEntry({ name: "Meera Shah", phoneNumber: "9123456780" }) }),
+    ).resolves.toMatchObject({ success: true });
+  });
+
+  test("a registration sent before the merge is flagged and can't be approved after it", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { format: "couple" });
+    const asOwner = t.withIdentity(OWNER);
+    const res = await t.mutation(api.registrations.submit, { tournamentId, ...soloEntry({ name: "Priya Shah", phoneNumber: "9123456780" }) });
+    const solo = (name: string, phoneNumber: string, gender: "male" | "female") =>
+      asOwner.mutation(api.players.create, {
+        tournamentId, name, phoneNumber, gender, ranking: 8, age: 24, role: ["Bowler"], battingBowlingHand: "Right-handed",
+      });
+    const ravi = await solo("Ravi Kumar", "9876543210", "male");
+    const priya = await solo("Priya Shah", "9123456780", "female");
+    await asOwner.mutation(api.players.mergeCouple, { playerId: ravi, partnerPlayerId: priya });
+
+    const rows = await asOwner.query(api.registrations.list, { tournamentId });
+    expect(rows.find((r) => r._id === res.registrationId)?.duplicate).toBe(true);
+    await expect(
+      asOwner.mutation(api.registrations.approve, { registrationId: res.registrationId as Id<"registrations"> }),
+    ).rejects.toThrow(/Priya Shah is already a player/);
+  });
+
   test("couple fields are refused in a standard tournament", async () => {
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);

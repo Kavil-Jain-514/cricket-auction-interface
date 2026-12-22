@@ -59,10 +59,22 @@ const RELOAD = "Reload the page and try again.";
 
 const duplicateKey = (name: string, phone: string | undefined) => `${name.trim().toLowerCase()}|${phone ?? ""}`;
 
-/** Normalised phone of a stored player, tolerating legacy formats. */
-function playerPhone(p: Doc<"players">): string | undefined {
-  const phone = normalizePhone(p.phoneNumber);
-  return phone.ok ? phone.phone : p.phoneNumber;
+/** A stored phone normalised, tolerating legacy formats. */
+function storedPhone(phoneNumber: string | undefined): string | undefined {
+  const phone = normalizePhone(phoneNumber);
+  return phone.ok ? phone.phone : phoneNumber;
+}
+
+/**
+ * The people a player row stands for, as duplicate keys. A couple merged from
+ * two solo players (players:mergeCouple) is named "Ravi & Priya" under Ravi's
+ * phone, so each member is matched by their own name and phone too.
+ */
+function playerKeys(p: Doc<"players">): string[] {
+  const keys = [duplicateKey(p.name, storedPhone(p.phoneNumber))];
+  if (p.mergedFrom) keys.push(duplicateKey(p.mergedFrom.name, storedPhone(p.phoneNumber)));
+  if (p.mergedFrom && p.partner?.name) keys.push(duplicateKey(p.partner.name, storedPhone(p.partner.phoneNumber)));
+  return keys;
 }
 
 /** A file a registrant uploaded through getUploadSignature (AUDIT 2026-11 SEC-004). */
@@ -358,11 +370,18 @@ export const submit = mutation({
         fee: existing.fee,
       };
     }
-    const playersWithPhone = await ctx.db
-      .query("players")
-      .withIndex("by_tournament_phone", (q) => q.eq("tournamentId", tournamentId).eq("phoneNumber", phoneNumber))
-      .collect();
-    if (existing || playersWithPhone.some((p) => duplicateKey(p.name, playerPhone(p)) === key)) {
+    // Players on this phone, as themselves or as a merged couple's partner.
+    const [playersWithPhone, partnersWithPhone] = await Promise.all([
+      ctx.db
+        .query("players")
+        .withIndex("by_tournament_phone", (q) => q.eq("tournamentId", tournamentId).eq("phoneNumber", phoneNumber))
+        .collect(),
+      ctx.db
+        .query("players")
+        .withIndex("by_tournament_partner_phone", (q) => q.eq("tournamentId", tournamentId).eq("partner.phoneNumber", phoneNumber))
+        .collect(),
+    ]);
+    if (existing || [...playersWithPhone, ...partnersWithPhone].some((p) => playerKeys(p).includes(key))) {
       throw new ConvexError(`${fields.name.trim()} is already registered for this tournament`);
     }
     if (samePhone.filter((r) => r.createdAt > now - DAY_MS).length >= MAX_PER_PHONE_PER_DAY) {
@@ -653,10 +672,12 @@ export const list = query({
       const key = duplicateKey(r.name, r.phoneNumber);
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-    const playerKeys = new Set(players.filter((p) => !rows.some((r) => r.playerId === p._id)).map((p) => duplicateKey(p.name, playerPhone(p))));
+    // Only entries not yet approved are flagged, so a player approved from one
+    // of these rows never flags that row.
+    const onRoster = new Set(players.flatMap(playerKeys));
     return rows.map((r) => {
       const key = duplicateKey(r.name, r.phoneNumber);
-      return { ...r, duplicate: r.status !== "approved" && r.status !== "rejected" && ((counts.get(key) ?? 0) > 1 || playerKeys.has(key)) };
+      return { ...r, duplicate: r.status !== "approved" && r.status !== "rejected" && ((counts.get(key) ?? 0) > 1 || onRoster.has(key)) };
     });
   },
 });
@@ -703,7 +724,7 @@ async function loadRoster(ctx: MutationCtx, tournamentId: Id<"tournaments">): Pr
     .withIndex("by_tournament", (q) => q.eq("tournamentId", tournamentId))
     .collect();
   return {
-    keys: new Set(players.map((p) => duplicateKey(p.name, playerPhone(p)))),
+    keys: new Set(players.flatMap(playerKeys)),
     count: players.length,
     nextPlayerNumber: players.reduce((max, p) => Math.max(max, p.playerNumber || 0), 0) + 1,
   };
