@@ -25,6 +25,10 @@ npx tsc --noEmit     # typecheck
   - `auctions:getAuctionRoster` is the cold query. It re-runs once per player.
   - Never make the hot query read the `players`/`teams` tables broadly. Never make the cold query read the
     `auctionRooms` document.
+  - Handlers live in phase modules (`convex/auctionLiveQueries.ts` hot, `convex/auctionRosterQueries.ts` cold,
+    `auctionControl`, `auctionBidding`, `auctionSales`, `auctionRounds`); `convex/auctions.ts` only registers them,
+    so every path stays `auctions:<name>`. Never register an auction function anywhere else
+    (`convex/auctionsModule.test.ts`).
 - **Tournament access is per tournament.** Tournament-scoped mutations and admin queries call
   `requireTournamentRole(ctx, tournamentId, RUN_AUCTION | OWNER_ONLY | REVIEW_REGISTRATIONS)` (`convex/auth.ts`), after loading
   the doc that names the tournament and before any other validation. Staff roles are `owner`, `auctioneer` and
