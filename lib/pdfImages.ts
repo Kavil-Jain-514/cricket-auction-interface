@@ -39,6 +39,20 @@ export interface PdfImageOptions {
    * `width` even when the stored URL asks for a small version.
    */
   highQuality?: boolean;
+  /** Give up on the request after this long (IMAGE_FETCH_TIMEOUT_MS). */
+  timeoutMs?: number;
+}
+
+/**
+ * How long one image request may take before it is given up (and the image
+ * left out), so one host that never answers can't stall a whole PDF or ZIP
+ * (AUDIT 2026-12 F-10). The proxy can take a while on large Google photos.
+ */
+export const IMAGE_FETCH_TIMEOUT_MS = 30_000;
+
+/** fetch, aborted after `timeoutMs` (the body read included). */
+export function fetchWithTimeout(url: string, timeoutMs = IMAGE_FETCH_TIMEOUT_MS): Promise<Response> {
+  return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
 }
 
 /** Width asked of Google for a high quality photo; imported links are stored with "=w400". */
@@ -248,13 +262,13 @@ export function pdfImageFormat(dataUrl: string): "JPEG" | "PNG" | null {
   return null;
 }
 
-async function fetchDataUrl(url: string): Promise<string | null> {
+async function fetchDataUrl(url: string, timeoutMs?: number): Promise<string | null> {
   if (isCloudinaryImage(url)) {
-    const response = await fetch(url);
+    const response = await fetchWithTimeout(url, timeoutMs);
     if (!response.ok) return null;
     return blobToDataUrl(await response.blob());
   }
-  const response = await fetch(`/api/image-proxy?url=${encodeURIComponent(url)}`);
+  const response = await fetchWithTimeout(`/api/image-proxy?url=${encodeURIComponent(url)}`, timeoutMs);
   if (!response.ok) return null;
   const data = (await response.json()) as { dataUrl?: string };
   return data.dataUrl ?? null;
@@ -263,7 +277,7 @@ async function fetchDataUrl(url: string): Promise<string | null> {
 /** A JPEG or PNG data URL ready for jsPDF addImage, or null if it can't be loaded. */
 export async function loadPdfImage(url: string, options?: PdfImageOptions): Promise<string | null> {
   try {
-    const dataUrl = await fetchDataUrl(pdfImageUrl(url, options));
+    const dataUrl = await fetchDataUrl(pdfImageUrl(url, options), options?.timeoutMs);
     if (!dataUrl) return null;
     // Cloudinary already cropped it; anything else is trimmed here.
     if (options?.aspect && !isCloudinaryImage(url)) {
