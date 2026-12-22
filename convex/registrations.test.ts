@@ -265,6 +265,24 @@ describe("QR-only payment (organiser setting)", () => {
   });
 });
 
+describe("QR-only after the QR is removed (P3-14)", () => {
+  test("removing the QR turns QR-only off, so adding a QR again doesn't bring it back unseen", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300, paymentQrUrl: QR, qrPaymentOnly: true });
+    const asOwner = t.withIdentity(OWNER);
+    const settings = async () => {
+      const { qrPaymentOnly: _q, oneRegistrationPerDevice: _d, ...rest } = (await t.run((ctx) => ctx.db.get(tournamentId)))!.settings;
+      return rest;
+    };
+    await asOwner.mutation(api.tournaments.update, { id: tournamentId, settings: { ...(await settings()), paymentQrUrl: "" } });
+    expect((await t.run((ctx) => ctx.db.get(tournamentId)))!.settings.qrPaymentOnly).toBeUndefined();
+    await asOwner.mutation(api.tournaments.update, { id: tournamentId, settings: { ...(await settings()), paymentQrUrl: QR } });
+    expect(await t.query(api.registrations.getPublicInfo, { tournamentId })).toMatchObject({ qrOnly: false });
+    const log = (await t.run((ctx) => ctx.db.query("auditLogs").collect())).find((l) => l.action === "update_tournament");
+    expect(log?.previousData).toMatchObject({ qrPaymentOnly: true });
+  });
+});
+
 describe("playing style", () => {
   test("Batter and Bowler together are refused (that's an All-Rounder); the allowed combinations go through", async () => {
     const t = convexTest(schema, modules);
@@ -524,6 +542,39 @@ describe("several orders for one registration (AUDIT 2026-10 P1-8)", () => {
     expect(due.map((d) => d.paymentRef).sort()).toEqual(["pay_2", "pay_3"]);
     expect((await registrations(t)).find((r) => r._id === regA)).toMatchObject({ status: "paid", paymentRef: "pay_1" });
     await expect(t.withIdentity(OTHER).query(api.registrations.listRefundsDue, { tournamentId })).rejects.toThrow(/access/);
+  });
+});
+
+describe("unreject after a payment came in (P3-11)", () => {
+  test("the payment held as refund due is applied, so they aren't asked to pay again", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300 });
+    const id = (await t.mutation(api.registrations.submit, { tournamentId, ...entry() })).registrationId as Id<"registrations">;
+    await t.mutation(api.registrations.recordOrder, { registrationId: id, razorpayOrderId: "o1", amount: 30_000 });
+    const asOwner = t.withIdentity(OWNER);
+    await asOwner.mutation(api.registrations.reject, { registrationId: id, reason: "Wrong club" });
+    await paid(t, "o1", "pay_1", 30_000, id);
+    expect(await asOwner.query(api.registrations.listRefundsDue, { tournamentId })).toHaveLength(1);
+
+    expect(await asOwner.mutation(api.registrations.unreject, { registrationId: id })).toMatchObject({ status: "paid" });
+    expect((await registrations(t))[0]).toMatchObject({ status: "paid", paymentMethod: "razorpay", paymentRef: "pay_1" });
+    expect(await asOwner.query(api.registrations.listRefundsDue, { tournamentId })).toHaveLength(0);
+    const log = (await t.run((ctx) => ctx.db.query("auditLogs").collect())).find((l) => l.action === "unreject_registration");
+    expect(log?.newData).toMatchObject({ status: "paid", appliedPayment: "pay_1" });
+  });
+
+  test("a second payment on an entry that had already paid stays refund due", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300 });
+    const id = (await t.mutation(api.registrations.submit, { tournamentId, ...entry() })).registrationId as Id<"registrations">;
+    for (const o of ["o1", "o2"]) await t.mutation(api.registrations.recordOrder, { registrationId: id, razorpayOrderId: o, amount: 30_000 });
+    await paid(t, "o1", "pay_1", 30_000, id);
+    const asOwner = t.withIdentity(OWNER);
+    await asOwner.mutation(api.registrations.reject, { registrationId: id, reason: "Wrong club" });
+    await paid(t, "o2", "pay_2", 30_000, id);
+    await asOwner.mutation(api.registrations.unreject, { registrationId: id });
+    expect((await registrations(t))[0]).toMatchObject({ status: "paid", paymentRef: "pay_1" });
+    expect((await asOwner.query(api.registrations.listRefundsDue, { tournamentId })).map((d) => d.paymentRef)).toEqual(["pay_2"]);
   });
 });
 
@@ -974,6 +1025,17 @@ describe("same person, same device, submitting again (a lost answer)", () => {
     expect(again).toEqual({ success: true, alreadyRegistered: true, registrationId: first.registrationId, needsPayment: true, fee: 300 });
     expect(await registrations(t)).toHaveLength(1);
     expect(await notifications(t)).toHaveLength(1);
+  });
+
+  test("approved before paying: coming back still offers the payment step (P3-8)", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300 });
+    const first = await t.mutation(api.registrations.submit, { tournamentId, ...entry({ deviceId: DEVICE }) });
+    await t.withIdentity(OWNER).mutation(api.registrations.approve, { registrationId: first.registrationId as Id<"registrations"> });
+    const again = await t.mutation(api.registrations.submit, { tournamentId, ...entry({ deviceId: DEVICE }) });
+    expect(again).toMatchObject({ alreadyRegistered: true, registrationId: first.registrationId, needsPayment: true, fee: 300 });
+    await t.withIdentity(OWNER).mutation(api.registrations.markPaid, { registrationId: first.registrationId as Id<"registrations"> });
+    expect(await t.mutation(api.registrations.submit, { tournamentId, ...entry({ deviceId: DEVICE }) })).toMatchObject({ needsPayment: false });
   });
 
   test("a retry carrying the same, already used, photo still finds the registration", async () => {

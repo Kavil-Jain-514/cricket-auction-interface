@@ -366,7 +366,7 @@ export const submit = mutation({
         success: true as const,
         alreadyRegistered: true as const,
         registrationId: existing._id,
-        needsPayment: existing.status === "pending_payment",
+        needsPayment: canPay(existing),
         fee: existing.fee,
       };
     }
@@ -434,13 +434,6 @@ export const submit = mutation({
 /** Checkouts a registrant may open; more than this is abuse, not a retry. */
 const MAX_ORDERS_PER_REGISTRATION = 10;
 
-/**
- * Record a Razorpay order the registrant is paying (called by
- * app/api/registrations/order). Public: the registrant has no account. Safe
- * because only the signed webhook can mark it paid, and only at this amount.
- * Every order is kept (AUDIT 2026-10 P1-8): opening checkout twice and paying
- * the first must still find the registration.
- */
 /** Still owes the fee: unpaid, or approved before paying (paymentPending). */
 function owesFee(registration: Doc<"registrations">): boolean {
   return registration.status === "pending_payment" || (registration.status === "approved" && registration.paymentPending === true);
@@ -456,6 +449,13 @@ function paidPatch(registration: Doc<"registrations">) {
   return registration.status === "approved" ? { paymentPending: undefined } : { status: "paid" as const };
 }
 
+/**
+ * Record a Razorpay order the registrant is paying (called by
+ * app/api/registrations/order). Public: the registrant has no account. Safe
+ * because only the signed webhook can mark it paid, and only at this amount.
+ * Every order is kept (AUDIT 2026-10 P1-8): opening checkout twice and paying
+ * the first must still find the registration.
+ */
 export const recordOrder = mutation({
   args: { registrationId: v.id("registrations"), razorpayOrderId: v.string(), amount: v.number() },
   handler: async (ctx, args) => {
@@ -957,8 +957,29 @@ export const unreject = mutation({
     if (!registration) throw new ConvexError("Registration not found");
     const admin = await requireTournamentRole(ctx, registration.tournamentId, REVIEW_REGISTRATIONS);
     if (registration.status !== "rejected") throw new ConvexError("This registration isn't rejected");
-    const status = statusBeforeRejection(registration);
-    await ctx.db.patch(registration._id, { status, rejectReason: undefined, statusBeforeReject: undefined, reviewedAt: undefined });
+    let status = statusBeforeRejection(registration);
+    // A Razorpay payment that came in while rejected was held as refund due.
+    // Going back to unpaid, it is the fee, so apply it instead of asking again.
+    let appliedPayment: string | undefined;
+    if (status === "pending_payment") {
+      const orders = await ctx.db
+        .query("registrationOrders")
+        .withIndex("by_registration", (q) => q.eq("registrationId", registration._id))
+        .take(MAX_ORDERS_PER_REGISTRATION);
+      const held = orders.find((o) => o.refundDue && o.status === "paid" && o.amount === registration.fee * 100 && o.paymentRef);
+      if (held) {
+        status = "paid";
+        appliedPayment = held.paymentRef;
+        await ctx.db.patch(held._id, { refundDue: undefined });
+      }
+    }
+    await ctx.db.patch(registration._id, {
+      status,
+      rejectReason: undefined,
+      statusBeforeReject: undefined,
+      reviewedAt: undefined,
+      ...(appliedPayment ? { paymentMethod: "razorpay" as const, paymentRef: appliedPayment } : {}),
+    });
     await logAdminAction(ctx, {
       userId: admin._id,
       userEmail: admin.email,
@@ -966,7 +987,7 @@ export const unreject = mutation({
       targetType: "registration",
       targetId: registration._id,
       previousData: { status: "rejected", rejectReason: registration.rejectReason },
-      newData: { name: registration.name, status },
+      newData: { name: registration.name, status, ...(appliedPayment ? { appliedPayment } : {}) },
       tournamentId: registration.tournamentId,
     });
     return { success: true, status };

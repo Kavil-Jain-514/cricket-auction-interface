@@ -323,12 +323,41 @@ describe("registrationForms (server)", () => {
     const playerId = await asOwner.mutation(api.registrations.approve, { registrationId: registration._id });
 
     expect(await asOwner.query(api.registrationForms.answersForPlayer, { playerId })).toEqual([
-      { questionId: "q_club", label: "Club", type: "short_text", archived: false, value: "Gym" },
-      { questionId: "q_city", label: "City", type: "dropdown", archived: false, value: "Pune" },
+      { questionId: "q_club", label: "Club", type: "short_text", archived: false, value: "Gym", member: null },
+      { questionId: "q_city", label: "City", type: "dropdown", archived: false, value: "Pune", member: null },
     ]);
     expect(await t.withIdentity(AUCTIONEER).query(api.registrationForms.answersForPlayer, { playerId })).toBeNull();
     expect(await t.withIdentity(OTHER_ORG).query(api.registrationForms.answersForPlayer, { playerId })).toBeNull();
     expect(await t.query(api.registrationForms.answersForPlayer, { playerId })).toBeNull();
+  });
+
+  test("answersForPlayer: a couple merged from two registrations shows both members' answers (P3-12)", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    const asOwner = t.withIdentity(OWNER);
+    await t.run(async (ctx) => {
+      const tournament = (await ctx.db.get(tournamentId))!;
+      await ctx.db.patch(tournamentId, { settings: { ...tournament.settings, format: "couple" } });
+    });
+    await asOwner.mutation(api.registrationForms.save, { tournamentId, questions: [CLUB], expectedVersion: 0 });
+    const register = (name: string, phoneNumber: string, gender: "male" | "female", club: string) =>
+      t.mutation(
+        api.registrations.submit,
+        entry(tournamentId, { name, phoneNumber, gender, ranking: 8, answers: { formVersion: 1, values: [{ questionId: "q_club", value: club }] } }),
+      );
+    await register("Ravi", "9876543210", "male", "Gym");
+    await register("Priya", "9123456780", "female", "Pool");
+    const rows = await asOwner.query(api.registrations.list, { tournamentId });
+    const id = (name: string) => rows.find((r) => r.name === name)!._id;
+    const ravi = await asOwner.mutation(api.registrations.approve, { registrationId: id("Ravi") });
+    const priya = await asOwner.mutation(api.registrations.approve, { registrationId: id("Priya") });
+    await asOwner.mutation(api.players.mergeCouple, { playerId: ravi, partnerPlayerId: priya });
+
+    const answers = await asOwner.query(api.registrationForms.answersForPlayer, { playerId: ravi });
+    expect(answers?.map((a) => [a.member, a.value])).toEqual([
+      ["Ravi", "Gym"],
+      ["Priya", "Pool"],
+    ]);
   });
 
   test("with the kill switch off, the form shows and requires no custom questions", async () => {

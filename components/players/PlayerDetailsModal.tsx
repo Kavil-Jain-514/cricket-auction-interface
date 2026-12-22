@@ -119,8 +119,10 @@ export function PlayerDetailsModal({
           </h3>
           <dl className="space-y-2 text-sm">
             {answers.map((a) => (
-              <div key={a.questionId}>
-                <dt className="text-xs text-slate-400">{a.label}{a.archived ? ' (archived)' : ''}</dt>
+              <div key={`${a.member ?? ''}:${a.questionId}`}>
+                <dt className="text-xs text-slate-400">
+                  {a.member ? `${a.member}: ` : ''}{a.label}{a.archived ? ' (archived)' : ''}
+                </dt>
                 <dd className="break-words text-slate-100">
                   {a.type === 'file' && typeof a.value === 'string' ? (
                     <a href={a.value} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline">View image</a>
