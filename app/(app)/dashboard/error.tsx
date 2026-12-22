@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { reportAppError } from '@/lib/errorReports';
 
 export default function DashboardError({
     error,
@@ -11,6 +12,7 @@ export default function DashboardError({
 }) {
     useEffect(() => {
         console.error('Dashboard error:', error);
+        reportAppError('error-boundary:dashboard', error);
     }, [error]);
 
     return (

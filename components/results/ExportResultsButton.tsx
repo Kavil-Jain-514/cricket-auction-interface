@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useConvex } from 'convex/react';
 import { FileSpreadsheet } from 'lucide-react';
 import { toast } from 'sonner';
+import { reportAppError } from '@/lib/errorReports';
 import { api } from '@/convex/_generated/api';
 import { Id } from '@/convex/_generated/dataModel';
 import { Button } from '@/components/ui/button';
@@ -43,6 +44,7 @@ export function ExportResultsButton({ tournamentId, className }: ExportResultsBu
       XLSX.writeFile(workbook, `${safeName}_results.xlsx`);
       toast.success('Results exported');
     } catch (error) {
+      reportAppError('xlsx:results', error);
       toast.error(getErrorMessage(error, 'Failed to export results'));
     } finally {
       setExporting(false);

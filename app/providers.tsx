@@ -6,6 +6,7 @@ import { ReactNode, useEffect, useRef } from "react";
 import { Toaster, toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import { ConfirmProvider } from "@/components/ui/confirm-dialog";
+import { ErrorReporter } from "@/components/ErrorReporter";
 import { getErrorMessage } from "@/lib/utils";
 
 
@@ -44,6 +45,7 @@ function ConvexClientProvider({ children }: { children: ReactNode }) {
   return (
     <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
       <UserInitializer>
+        <ErrorReporter />
         {children}
       </UserInitializer>
     </ConvexProviderWithClerk>

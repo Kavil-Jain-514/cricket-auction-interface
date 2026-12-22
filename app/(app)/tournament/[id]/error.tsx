@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { reportAppError } from '@/lib/errorReports';
 import { getErrorMessage } from '@/lib/utils';
 
 export default function TournamentError({
@@ -12,6 +13,7 @@ export default function TournamentError({
 }) {
     useEffect(() => {
         console.error('Tournament error:', error);
+        reportAppError('error-boundary:tournament', error);
     }, [error]);
 
     return (

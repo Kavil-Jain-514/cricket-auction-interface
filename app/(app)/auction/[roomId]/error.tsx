@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { reportAppError } from '@/lib/errorReports';
 import { getErrorMessage } from '@/lib/utils';
 
 export default function AuctionError({
@@ -12,6 +13,7 @@ export default function AuctionError({
 }) {
     useEffect(() => {
         console.error('Auction error:', error);
+        reportAppError('error-boundary:auction', error);
     }, [error]);
 
     return (

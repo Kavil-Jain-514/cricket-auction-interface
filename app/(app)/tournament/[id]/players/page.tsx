@@ -19,6 +19,7 @@ import { isCoupleFormat } from '@/lib/couple';
 import { orderForCouplePdf } from '@/convex/coupleEntries';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { toast } from 'sonner';
+import { reportAppError } from '@/lib/errorReports';
 import { getErrorMessage, getRoles, getRoleDisplay } from '@/lib/utils';
 import jsPDF from 'jspdf';
 import { loadPdfImage, mapWithConcurrency, pdfImageFormat } from '@/lib/pdfImages';
@@ -144,9 +145,13 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       toast.success(`Downloaded ${saved} player photo${saved === 1 ? '' : 's'}`);
       const listed = (names: string[]) => `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`;
-      if (failed.length > 0) toast.warning(`Could not be loaded: ${listed(failed)}`, { duration: 15_000 });
+      if (failed.length > 0) {
+        reportAppError('zip:photos', `${failed.length} photo(s) could not be loaded: ${listed(failed)}`);
+        toast.warning(`Could not be loaded: ${listed(failed)}`, { duration: 15_000 });
+      }
       if (reduced.length > 0) toast.warning(`Too large for full size, saved at 2000 px: ${listed(reduced)}`, { duration: 15_000 });
     } catch (error) {
+      reportAppError('zip:photos', error);
       toast.error(getErrorMessage(error, 'Failed to download the photos'));
     } finally {
       setPhotosProgress(null);
@@ -166,9 +171,11 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       const { missingImages } = await generateCaptainsPdf({ tournament: tournament ?? {}, entries });
       toast.success(`Downloaded ${entries.length} captain${entries.length === 1 ? '' : 's'} as PDF`);
       if (missingImages > 0) {
+        reportAppError('pdf:captains', `${missingImages} photo(s) or logo(s) could not be loaded`);
         toast.warning(`${missingImages} photo${missingImages === 1 ? '' : 's'} or logo${missingImages === 1 ? '' : 's'} could not be loaded. Check that their links are public.`);
       }
-    } catch {
+    } catch (error) {
+      reportAppError('pdf:captains', error);
       toast.error('Failed to generate PDF');
     } finally {
       setIsGeneratingPDF(false);
@@ -476,9 +483,11 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       pdf.save(fileName);
       toast.success(`Downloaded ${cards.length} players as PDF`);
       if (missingPhotos > 0) {
+        reportAppError('pdf:playerCards', `${missingPhotos} player photo(s) could not be loaded`);
         toast.warning(`${missingPhotos} player photo${missingPhotos === 1 ? '' : 's'} could not be loaded. Check that their links are public.`);
       }
-    } catch {
+    } catch (error) {
+      reportAppError('pdf:playerCards', error);
       toast.error('Failed to generate PDF');
     } finally {
       setIsGeneratingPDF(false);
