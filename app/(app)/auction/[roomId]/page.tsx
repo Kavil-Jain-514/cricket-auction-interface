@@ -647,6 +647,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
         reason?: string;
         stalled?: boolean;
         enteredUnsoldRound?: boolean;
+        leftOverSolos?: string[];
       };
 
       if (res.success === false) {
@@ -654,6 +655,12 @@ export default function AuctionPage({ params }: AuctionPageProps) {
         if (res.reason && !res.reason.includes("already in auction")) {
           toast.error(res.reason);
         }
+      } else if (res.completed && res.leftOverSolos?.length) {
+        // Every squad filled up with solos nobody merged still in the pool.
+        toast.success(
+          `Auction completed: every squad is full. Not in a couple, so not auctioned: ${res.leftOverSolos.join(", ")}.`,
+          { duration: 15_000 },
+        );
       } else if (res.completed) {
         toast.success("Auction completed! All players have been auctioned.");
       }
