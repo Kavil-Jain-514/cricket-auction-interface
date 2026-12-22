@@ -4,6 +4,7 @@ import type { PdfPlayer } from "@/lib/teamPdfPlayers";
 import { loadPdfImage, pdfImageFormat } from "@/lib/pdfImages";
 import { pdfSafeText } from "@/lib/pdfText";
 import { drawContainedImage, drawSponsorGrid, fitTitleLines, loadPdfBranding, sponsorGridHeight } from "@/lib/pdfBranding";
+import { hexToRgb } from "@/lib/pdfColour";
 
 interface TeamData {
   name: string;
@@ -27,17 +28,6 @@ interface TeamData {
 
 const SPONSOR_LAYOUT = { tileW: 30, tileH: 18, gap: 4 };
 
-
-export function hexToRgb(hex: string): { r: number; g: number; b: number } {
-  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-  return result
-    ? {
-        r: parseInt(result[1], 16),
-        g: parseInt(result[2], 16),
-        b: parseInt(result[3], 16),
-      }
-    : { r: 59, g: 130, b: 246 }; // default blue
-}
 
 // Squad table column x-offsets from the left margin (header and rows share these).
 const COL = {
@@ -152,7 +142,7 @@ export async function drawTeamHeader(
   const primaryColor = hexToRgb(team.colorPrimary);
 
   // Header background
-  doc.setFillColor(primaryColor.r, primaryColor.g, primaryColor.b);
+  doc.setFillColor(...primaryColor);
   doc.rect(0, 0, pageWidth, 45, "F");
 
   // Team Logo (if available)
@@ -208,7 +198,7 @@ export async function drawTeamHeader(
     const badgeX = pageWidth - margin - badgeW;
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(badgeX, 8, badgeW, 9, 2, 2, "F");
-    doc.setTextColor(primaryColor.r, primaryColor.g, primaryColor.b);
+    doc.setTextColor(...primaryColor);
     doc.text(team.groupLabel, badgeX + 5, 14.5);
   }
 
@@ -307,7 +297,7 @@ export async function generateTeamPdf(rawTeam: TeamData): Promise<void> {
   y += 40;
 
   // Players Section Header
-  doc.setFillColor(primaryColor.r, primaryColor.g, primaryColor.b);
+  doc.setFillColor(...primaryColor);
   doc.rect(margin, y, pageWidth - margin * 2, 10, "F");
 
   doc.setTextColor(255, 255, 255);
