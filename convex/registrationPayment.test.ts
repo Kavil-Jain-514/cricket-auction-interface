@@ -73,6 +73,11 @@ describe("readyForReview", () => {
       false,
     ]);
   });
+
+  test("a possible double payment needs a reviewer too, approved or not", () => {
+    expect(readyForReview({ ...approvedPaid, possibleDoublePayment: true })).toBe(true);
+    expect(readyForReview({ ...approvedPaid, possibleDoublePayment: undefined })).toBe(false);
+  });
 });
 
 describe("statusForPayer", () => {

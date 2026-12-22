@@ -17,6 +17,8 @@ export type PaymentState = {
   paymentRef?: string;
   paymentProofUrl?: string;
   statusBeforeReject?: "pending_payment" | "paid";
+  // Razorpay applied the fee while a QR screenshot waited (F-01): a reviewer checks it.
+  possibleDoublePayment?: boolean;
 };
 
 /** Still owes the fee: unpaid, or approved before paying (paymentPending). */
@@ -44,9 +46,12 @@ export function paidPatch(r: Pick<PaymentState, "status">): { paymentPending: un
   return r.status === "approved" ? { paymentPending: undefined } : { status: "paid" };
 }
 
-/** Counted as ready for review: paid, or approved with a screenshot to check. */
+/**
+ * Counted as ready for review: paid, approved with a screenshot to check, or
+ * flagged as a possible double payment (Razorpay won while a screenshot waited).
+ */
 export function readyForReview(r: PaymentState): boolean {
-  return r.status === "paid" || proofAwaitsCheck(r);
+  return r.status === "paid" || proofAwaitsCheck(r) || r.possibleDoublePayment === true;
 }
 
 /** The status the public payment step shows: approved before paying pays like an unpaid entry. */

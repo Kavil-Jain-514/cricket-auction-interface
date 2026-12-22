@@ -7,7 +7,7 @@ import {
   requireTournamentRole,
 } from "./auth";
 import { syncTournamentAuctionCounts } from "./auctionCounts";
-import { normalizePhone, partnerLabel, validateEntryFormat, validatePlayerFields, type Partner } from "./validation";
+import { confirmsTournamentName, normalizePhone, partnerLabel, validateEntryFormat, validatePlayerFields, type Partner } from "./validation";
 import { genderValidator, partnerValidator } from "./ruleValidators";
 import { toPublicPlayer } from "./projections";
 import { captainIdsOf, categoryFor, effectiveBasePrice } from "./bidRules";
@@ -15,6 +15,7 @@ import { assertPlayerCapacity, assertSplitCapacity } from "./plans";
 import { orderForCouplePdf } from "./coupleEntries";
 import { coupleGenders, joinCouple, partnerFrom, rolesOf, separateCouple } from "./coupleRows";
 import { isAllowedPlayerPhoto } from "./uploads";
+import { takeSnapshot } from "./snapshots";
 import type { Doc, Id } from "./_generated/dataModel";
 
 // Shared validator for T-shirt size — reused across create, bulkImport, and update
@@ -51,6 +52,17 @@ function partnerPhotoError(next: Partner | undefined, stored: Partner | undefine
   const url = next?.photoUrl;
   if (!next || !url || url === stored?.photoUrl || isAllowedPlayerPhoto(url)) return null;
   return `${partnerLabel(next)}: Upload the photo with the photo button, or link a Google Drive image`;
+}
+
+/**
+ * A partner's own name is what makes a couple a merged one (isMergedCouple):
+ * only players:mergeCouple sets it. Refused anywhere else, so a couple entered
+ * by hand can't look merged (AUDIT 2026-12 F-05). A hand-entered couple may
+ * still record both genders, and a partner photo is checked like any photo.
+ */
+function mergeOnlyFieldsError(partner: Partner | null | undefined): string | null {
+  if (partner?.name === undefined) return null;
+  return "A partner's own name is set only by merging two players. Leave it out, or merge the two players instead.";
 }
 
 /** Fields a new player is created with (players:create, registration approval). */
@@ -93,6 +105,8 @@ export async function insertValidatedPlayer(
   if (errors.length > 0) throw new ConvexError(errors[0].message);
   const categoryError = unknownCategoryError(fields.categoryId, tournament);
   if (categoryError) throw new ConvexError(categoryError);
+  const mergeOnlyError = mergeOnlyFieldsError(fields.partner);
+  if (mergeOnlyError) throw new ConvexError(mergeOnlyError);
   const photoError = partnerPhotoError(fields.partner, undefined);
   if (photoError) throw new ConvexError(photoError);
   const format = validateEntryFormat(tournament, fields);
@@ -101,6 +115,7 @@ export async function insertValidatedPlayer(
   const { count, nextPlayerNumber } = roster ?? (await rosterNumbers(ctx, tournament._id));
   assertPlayerCapacity(tournament, count, 1);
 
+  const now = Date.now();
   return await ctx.db.insert("players", {
     tournamentId: tournament._id,
     name: fields.name,
@@ -120,8 +135,9 @@ export async function insertValidatedPlayer(
     ranking: fields.ranking,
     partner: format.partner,
     auctionStatus: "pending",
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    // One clock read: updatedAt > createdAt means staff changed the player.
+    createdAt: now,
+    updatedAt: now,
   });
 }
 
@@ -451,7 +467,12 @@ export const update = mutation({
     // Checked only when it touches the format fields: unrelated edits keep
     // working on rows from before (e.g. a CSV import).
     let partner: Partner | undefined = undefined;
-    // A merged couple's partner name, photo and gender aren't on the edit form: keep them.
+    // Only a merged couple carries a partner name (with its photo and gender,
+    // which aren't on the edit form, so the stored ones are kept below).
+    if (!player.mergedFrom) {
+      const mergeOnlyError = mergeOnlyFieldsError(args.partner);
+      if (mergeOnlyError) throw new ConvexError(mergeOnlyError);
+    }
     const partnerIn =
       args.partner && player.partner
         ? { name: player.partner.name, photoUrl: player.partner.photoUrl, gender: player.partner.gender, ...args.partner }
@@ -536,6 +557,14 @@ export const deletePlayer = mutation({
     // Cannot delete player in auction
     if (player.auctionStatus === "in_auction") {
       throw new ConvexError("Cannot delete player currently in auction");
+    }
+
+    // The second player of a merged couple exists only on this row: deleting it
+    // would remove them too, with both registrations left pointing at nothing.
+    if (player.mergedFrom) {
+      throw new ConvexError(
+        `${player.name} is a merged couple. Split the couple first, then delete the player you want to remove.`,
+      );
     }
 
     // Unlink from any team that had this player as captain (the denormalized
@@ -765,14 +794,33 @@ export const renumberInPdfOrder = mutation({
 /**
  * Delete all pending/unsold players for a tournament.
  * Sold and in-auction players are always skipped unless `includesSold` is true.
+ * A destructive action (AUDIT 2026-12 F-07): refused while a room is live,
+ * needs the tournament name typed, and takes a snapshot first. The snapshot
+ * keeps every deleted row (snapshots:getSnapshotData) and the purses; a
+ * restore puts sales and purses back but does not re-create deleted players.
  */
 export const deleteAllByTournament = mutation({
   args: {
     tournamentId: v.id("tournaments"),
     includesSold: v.optional(v.boolean()),
+    confirmName: v.string(),
   },
   handler: async (ctx, args) => {
+    const tournament = await ctx.db.get(args.tournamentId);
+    if (!tournament) throw new ConvexError("Tournament not found");
     const admin = await requireTournamentRole(ctx, args.tournamentId, OWNER_ONLY);
+
+    const rooms = await ctx.db
+      .query("auctionRooms")
+      .withIndex("by_tournament", (q) => q.eq("tournamentId", args.tournamentId))
+      .collect();
+    if (rooms.some((r) => r.status === "live")) {
+      throw new ConvexError("Pause the auction before deleting players");
+    }
+    if (!confirmsTournamentName(args.confirmName, tournament.name)) {
+      throw new ConvexError(`Type the tournament name (${tournament.name}) to confirm deleting the players`);
+    }
+    const snapshotId = await takeSnapshot(ctx, args.tournamentId, "before delete_all_players", admin._id);
 
     const players = await ctx.db
       .query("players")
@@ -841,7 +889,7 @@ export const deleteAllByTournament = mutation({
         deletedCount: playersToDelete.length,
         includesSold: args.includesSold ?? false,
       },
-      newData: { refunds: Object.fromEntries(refunds) },
+      newData: { refunds: Object.fromEntries(refunds), snapshotId },
       tournamentId: args.tournamentId,
     });
 
