@@ -11,7 +11,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { consumeShardedRateLimit } from "./shardedRateLimit";
-import { logAdminAction, OWNER_ONLY, REVIEW_REGISTRATIONS, requireTournamentRole } from "./auth";
+import { getTournamentRole, logAdminAction, OWNER_ONLY, REVIEW_REGISTRATIONS, requireTournamentRole } from "./auth";
+import { canUnapproveRegistration } from "./policy";
 import { syncTournamentAuctionCounts } from "./auctionCounts";
 import { insertValidatedPlayer } from "./players";
 import { normalizePhone, playingStyleError, proofAwaitsCheck, qrPaymentOnly, registrationFeeFor, validateEntryFormat, validatePlayerFields } from "./validation";
@@ -895,7 +896,8 @@ export const reject = mutation({
  * Undo an approval: deletes the player it created and returns the entry to
  * review ("paid" = Ready for review; unpaid ones to awaiting payment).
  * Refused once the player has been in the auction or is a team captain.
- * Owners and registration admins; audited.
+ * Owners, and registration admins while the player is unchanged since
+ * approval (canUnapproveRegistration); audited.
  */
 export const unapprove = mutation({
   args: { registrationId: v.id("registrations") },
@@ -909,6 +911,14 @@ export const unapprove = mutation({
     if (player) {
       if (player.auctionStatus !== "pending") {
         throw new ConvexError(`${player.name} has already been in the auction and can't be unapproved`);
+      }
+      // The approval created the player, so any later change bumps updatedAt.
+      const changedSinceApproval = player.updatedAt > player.createdAt;
+      const access = await getTournamentRole(ctx, registration.tournamentId, admin);
+      if (!canUnapproveRegistration(access, { changedSinceApproval })) {
+        throw new ConvexError(
+          `${player.name} has been changed since it was approved. Only the tournament owner can unapprove it now.`,
+        );
       }
       // Deleting the couple would take the other member with it.
       if (player.mergedFrom) throw new ConvexError(`${player.name} is a merged couple. Split the couple first.`);

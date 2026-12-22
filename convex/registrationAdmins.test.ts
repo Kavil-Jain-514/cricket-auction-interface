@@ -5,11 +5,11 @@
 // there for why _generated stays in the glob).
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
-import { canUploadToFolder, runsAuction } from "./policy";
+import { canUnapproveRegistration, canUploadToFolder, runsAuction } from "./policy";
 
 const modules = import.meta.glob(["./**/*.{ts,js}", "!./**/*.test.{ts,js}"]);
 
@@ -146,6 +146,50 @@ describe("registration admin (registrar)", () => {
     for (const folder of ["players", "teams", "tournaments"]) expect(canUploadToFolder(registrar, folder)).toBe(false);
     const auctioneer = { isAdmin: false, canCreateTournament: false, staffRoles: ["auctioneer" as const] };
     expect(canUploadToFolder(auctioneer, "players")).toBe(true);
+  });
+});
+
+// AUDIT 2026-12 F-20: unapproving deletes the player. A registrar may undo
+// their own approval while the player is untouched; once staff have changed
+// the player, only an owner may (deletePlayer is owner-only too).
+describe("unapprove after the player was changed", () => {
+  afterEach(() => vi.useRealTimers());
+  const OWNER_ID = OWNER;
+
+  test("a registrar can undo an approval the player hasn't changed since", async () => {
+    const t = convexTest(schema, modules);
+    const fx = await setup(t);
+    const as = t.withIdentity(REGISTRAR);
+    const playerId = await as.mutation(api.registrations.approve, { registrationId: fx.ready });
+    await as.mutation(api.registrations.unapprove, { registrationId: fx.ready });
+    expect(await t.run((ctx) => ctx.db.get(playerId))).toBeNull();
+  });
+
+  test("once an owner has edited the player, only an owner can unapprove", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-22T10:00:00Z"));
+    const t = convexTest(schema, modules);
+    const fx = await setup(t);
+    const playerId = await t.withIdentity(REGISTRAR).mutation(api.registrations.approve, { registrationId: fx.ready });
+    vi.setSystemTime(new Date("2026-12-22T10:05:00Z"));
+    await t.withIdentity(OWNER_ID).mutation(api.players.update, { id: playerId, name: "Ravi Kumar" });
+
+    await expect(t.withIdentity(REGISTRAR).mutation(api.registrations.unapprove, { registrationId: fx.ready })).rejects.toThrow(
+      /changed since it was approved.*owner/,
+    );
+    expect(await t.run((ctx) => ctx.db.get(playerId))).not.toBeNull();
+
+    await t.withIdentity(OWNER_ID).mutation(api.registrations.unapprove, { registrationId: fx.ready });
+    expect(await t.run((ctx) => ctx.db.get(playerId))).toBeNull();
+  });
+
+  test("policy: owners always may; registrars only while the player is unchanged", () => {
+    expect(canUnapproveRegistration("owner", { changedSinceApproval: true })).toBe(true);
+    expect(canUnapproveRegistration("super_admin", { changedSinceApproval: true })).toBe(true);
+    expect(canUnapproveRegistration("registrar", { changedSinceApproval: false })).toBe(true);
+    expect(canUnapproveRegistration("registrar", { changedSinceApproval: true })).toBe(false);
+    expect(canUnapproveRegistration("auctioneer", { changedSinceApproval: false })).toBe(false);
+    expect(canUnapproveRegistration(null, { changedSinceApproval: false })).toBe(false);
   });
 });
 

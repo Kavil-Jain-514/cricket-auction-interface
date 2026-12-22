@@ -52,6 +52,17 @@ describe("tournaments:getBranding", () => {
     expect(branding?.organizationLogoUrl).toBeUndefined();
   });
 
+  // AUDIT 2026-12 F-12: the auction QR page passes ?tournament= from its link
+  // as is; a mangled or wrong id shows the QR without branding, not an error.
+  test("null for a malformed id, or the id of another table", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    const userId = await t.run(async (ctx) => (await ctx.db.query("users").first())!._id);
+    expect(await t.query(api.tournaments.getBranding, { tournamentId: "not-an-id" })).toBeNull();
+    expect(await t.query(api.tournaments.getBranding, { tournamentId: "" })).toBeNull();
+    expect(await t.query(api.tournaments.getBranding, { tournamentId: userId })).toBeNull();
+  });
+
   test("null for a deactivated tournament", async () => {
     const t = convexTest(schema, modules);
     const id = await seed(t, { isActive: false });
