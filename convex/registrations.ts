@@ -15,7 +15,18 @@ import { getTournamentRole, logAdminAction, OWNER_ONLY, REVIEW_REGISTRATIONS, re
 import { canUnapproveRegistration } from "./policy";
 import { syncTournamentAuctionCounts } from "./auctionCounts";
 import { insertValidatedPlayer } from "./players";
-import { normalizePhone, playingStyleError, proofAwaitsCheck, qrPaymentOnly, registrationFeeFor, validateEntryFormat, validatePlayerFields } from "./validation";
+import { normalizePhone, playingStyleError, registrationFeeFor, validateEntryFormat, validatePlayerFields } from "./validation";
+import {
+  canPay,
+  owesFee,
+  paidPatch,
+  proofAwaitsCheck,
+  qrPaymentOnly,
+  readyForReview,
+  statusAfterUnapprove,
+  statusBeforeRejection,
+  statusForPayer,
+} from "./registrationPayment";
 import { cloudinarySignature } from "./cloudinarySignature";
 import { cloudinaryPublicId, isOurUpload, ourCloudName } from "./uploads";
 import {
@@ -435,21 +446,6 @@ export const submit = mutation({
 /** Checkouts a registrant may open; more than this is abuse, not a retry. */
 const MAX_ORDERS_PER_REGISTRATION = 10;
 
-/** Still owes the fee: unpaid, or approved before paying (paymentPending). */
-function owesFee(registration: Doc<"registrations">): boolean {
-  return registration.status === "pending_payment" || (registration.status === "approved" && registration.paymentPending === true);
-}
-
-/** The registrant has something to pay: owes the fee and no screenshot is waiting for a reviewer. */
-function canPay(registration: Doc<"registrations">): boolean {
-  return owesFee(registration) && !proofAwaitsCheck(registration);
-}
-
-/** Fields that record the fee as received; an approved entry stays approved. */
-function paidPatch(registration: Doc<"registrations">) {
-  return registration.status === "approved" ? { paymentPending: undefined } : { status: "paid" as const };
-}
-
 /**
  * Record a Razorpay order the registrant is paying (called by
  * app/api/registrations/order). Public: the registrant has no account. Safe
@@ -733,7 +729,7 @@ export const summary = query({
     for await (const r of ctx.db
       .query("registrations")
       .withIndex("by_tournament", (q) => q.eq("tournamentId", args.tournamentId))) {
-      if (r.status === "paid" || proofAwaitsCheck(r) || r.possibleDoublePayment === true) ready++;
+      if (readyForReview(r)) ready++;
       else if (r.status === "pending_payment") awaitingPayment++;
     }
     return {
@@ -966,8 +962,7 @@ export const unapprove = mutation({
       await ctx.db.delete(player._id);
     }
 
-    // A screenshot waiting to be checked is reviewed before approval instead.
-    const status = canPay(registration) ? "pending_payment" : "paid";
+    const status = statusAfterUnapprove(registration);
     await ctx.db.patch(registration._id, { status, playerId: undefined, paymentPending: undefined, reviewedAt: undefined });
     if (player) await syncTournamentAuctionCounts(ctx, registration.tournamentId);
     await logAdminAction(ctx, {
@@ -983,16 +978,6 @@ export const unapprove = mutation({
     return { success: true, status };
   },
 });
-
-/**
- * What a rejected entry goes back to. Entries rejected before
- * statusBeforeReject existed: paid if it was free or there is a payment on it.
- */
-function statusBeforeRejection(registration: Doc<"registrations">): "paid" | "pending_payment" {
-  if (registration.statusBeforeReject) return registration.statusBeforeReject;
-  const hasPayment = registration.fee === 0 || registration.paymentRef !== undefined || registration.paymentMethod === "qr";
-  return hasPayment ? "paid" : "pending_payment";
-}
 
 /** Undo a rejection: back to review, paid or awaiting payment as it was. Owners and registration admins; audited. */
 export const unreject = mutation({
@@ -1051,8 +1036,7 @@ export const getPaymentInfo = query({
       .withIndex("by_registration", (q) => q.eq("registrationId", registration._id))
       .take(MAX_ORDERS_PER_REGISTRATION);
     return {
-      // Approved before paying still pays like an unpaid entry.
-      status: canPay(registration) ? ("pending_payment" as const) : registration.status,
+      status: statusForPayer(registration),
       fee: registration.fee,
       ordersLeft: Math.max(0, MAX_ORDERS_PER_REGISTRATION - orders.length),
       tournamentId: registration.tournamentId,
