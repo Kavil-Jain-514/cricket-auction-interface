@@ -16,7 +16,7 @@ import { RegistrationDetailsModal } from '@/components/registration/Registration
 import { useTournamentRole } from '@/hooks/useTournamentRole';
 import { getErrorMessage, getRoleDisplay } from '@/lib/utils';
 import { formatRupees } from '@/convex/bidRules';
-import { proofAwaitsCheck } from '@/convex/validation';
+import { proofAwaitsCheck } from '@/convex/registrationPayment';
 import { buildRegistrationRows, formatAnswer, sortByRegistered, type RegisteredOrder } from '@/lib/registrationsWorkbook';
 import { formatSaleTime } from '@/lib/resultsWorkbook';
 import { CoupleDetails } from '@/components/players/CoupleDetails';
