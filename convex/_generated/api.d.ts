@@ -18,6 +18,7 @@ import type * as bidCore from "../bidCore.js";
 import type * as bidRules from "../bidRules.js";
 import type * as cloudinarySignature from "../cloudinarySignature.js";
 import type * as coupleEntries from "../coupleEntries.js";
+import type * as coupleRows from "../coupleRows.js";
 import type * as crons from "../crons.js";
 import type * as emails from "../emails.js";
 import type * as fileCleanup from "../fileCleanup.js";
@@ -71,6 +72,7 @@ declare const fullApi: ApiFromModules<{
   bidRules: typeof bidRules;
   cloudinarySignature: typeof cloudinarySignature;
   coupleEntries: typeof coupleEntries;
+  coupleRows: typeof coupleRows;
   crons: typeof crons;
   emails: typeof emails;
   fileCleanup: typeof fileCleanup;

@@ -10,22 +10,11 @@ import { loadPdfImage, mapWithConcurrency, pdfImageFormat } from "@/lib/pdfImage
 import { pdfSafeText } from "@/lib/pdfText";
 import { drawContainedImage, drawSponsorGrid, fitTitleLines, loadPdfBranding, sponsorGridHeight, truncateToWidth } from "@/lib/pdfBranding";
 import { drawPlayersPdfHeader } from "@/lib/playersPdfHeader";
+import { hexToRgb, textOn, type Rgb } from "@/lib/pdfColour";
 import { getRoleDisplay, getRoles } from "@/lib/utils";
 
 const IMAGE_CONCURRENCY = 6;
 const SPONSOR_LAYOUT = { tileW: 34, tileH: 20, gap: 4 };
-
-type Rgb = [number, number, number];
-
-function hexToRgb(hex: string): Rgb {
-  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [59, 130, 246];
-}
-
-/** Dark text on a light team colour, white on a dark one. */
-function textOn([r, g, b]: Rgb): Rgb {
-  return 0.299 * r + 0.587 * g + 0.114 * b > 165 ? [15, 23, 42] : [255, 255, 255];
-}
 
 function roleColor(role: string | string[]): Rgb {
   const primary = getRoles(role)[0];

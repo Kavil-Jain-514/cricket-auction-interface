@@ -52,6 +52,20 @@ export function intentAfterClaimingInvite(user: Doc<"users">): Intent | null {
 }
 
 /** Auctioneers run the day; the logo is the owner's call. */
+/**
+ * Whether this access may undo an approval, which deletes the player it made.
+ * Owners always may. A registrar may undo an approval only while the player is
+ * as approved: once staff have changed it, deleting it is the owner's call,
+ * as players:deletePlayer is.
+ */
+export function canUnapproveRegistration(
+  access: TournamentAccess,
+  { changedSinceApproval }: { changedSinceApproval: boolean },
+): boolean {
+  if (access === "super_admin" || access === "owner") return true;
+  return access === "registrar" && !changedSinceApproval;
+}
+
 export function canUploadTournamentLogo(access: TournamentAccess): boolean {
   return access === "super_admin" || access === "owner";
 }

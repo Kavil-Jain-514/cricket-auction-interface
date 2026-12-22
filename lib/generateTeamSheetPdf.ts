@@ -27,7 +27,9 @@ import {
   sponsorGridHeight,
   truncateToWidth,
 } from "@/lib/pdfBranding";
-import { drawBid11ProMark, hexToRgb } from "@/lib/generateTeamPdf";
+import { drawBid11ProMark } from "@/lib/generateTeamPdf";
+import { hexToRgb, INK, textOn, type Rgb } from "@/lib/pdfColour";
+import { SITE_URL } from "@/lib/marketing/content";
 import { largestFittingScale } from "@/lib/fitScale";
 
 export interface TeamSheetData {
@@ -46,8 +48,9 @@ export interface TeamSheetData {
   couple?: boolean;
 }
 
-export const SITE_URL = "https://bid11pro.kaviljain.com";
-const SITE_LABEL = "bid11pro.kaviljain.com";
+export { SITE_URL };
+/** The footer's link text: the site's host. */
+export const SITE_LABEL = new URL(SITE_URL).host;
 
 const MARGIN = 15;
 const TOP = 10;
@@ -72,8 +75,6 @@ const PHOTO_W = 23; // one person
 const COUPLE_PHOTO_W = 36; // a registered couple's photo
 const SPONSOR_TILE = { tileW: 30, tileH: 18, gap: 4 };
 
-type Rgb = [number, number, number];
-const INK: Rgb = [30, 30, 30];
 const MUTED: Rgb = [100, 116, 139];
 const SIGNAL: Rgb = [14, 116, 144];
 
@@ -123,11 +124,6 @@ function pdfSafeData(data: TeamSheetData): TeamSheetData {
   };
 }
 
-/** Dark text on a light team colour, white on a dark one. */
-export function textOn(rgb: { r: number; g: number; b: number }): Rgb {
-  const luminance = (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255;
-  return luminance > 0.62 ? INK : [255, 255, 255];
-}
 
 export function initials(name: string): string {
   return name
@@ -188,7 +184,7 @@ function drawTeamBand(doc: jsPDF, L: Layout, data: TeamSheetData, teamLogo: stri
   const colour = hexToRgb(data.colorPrimary);
   const text = textOn(colour);
   const h = L.bandH;
-  doc.setFillColor(colour.r, colour.g, colour.b);
+  doc.setFillColor(...colour);
   doc.roundedRect(MARGIN, y, width, h, 3, 3, "F");
 
   let tx = MARGIN + 6;
@@ -209,7 +205,7 @@ function drawTeamBand(doc: jsPDF, L: Layout, data: TeamSheetData, teamLogo: stri
     const badgeX = right - badgeW;
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(badgeX, y + h / 2 - badgeH / 2, badgeW, badgeH, 2, 2, "F");
-    doc.setTextColor(colour.r, colour.g, colour.b);
+    doc.setTextColor(...colour);
     doc.text(data.groupLabel, badgeX + 5, y + h / 2 + L.badge * 0.3528 * 0.35);
     right = badgeX - 5;
   }
