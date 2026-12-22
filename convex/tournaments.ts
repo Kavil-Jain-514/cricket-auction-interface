@@ -803,12 +803,13 @@ export const update = mutation({
     const { id, settings: _settings, sponsors: _sponsors, organizationLogoUrl, ...rest } = args;
     // oneRegistrationPerDevice and qrPaymentOnly are set only by their own
     // audit-logged mutations; the settings modal never sends them, so keep
-    // the stored values.
+    // the stored values. Removing the QR turns QR-only off, so adding a QR
+    // later doesn't bring it back without the owner choosing it again.
     const savedSettings = nextSettings
       ? {
           ...nextSettings,
           oneRegistrationPerDevice: tournament.settings.oneRegistrationPerDevice,
-          qrPaymentOnly: tournament.settings.qrPaymentOnly,
+          qrPaymentOnly: nextSettings.paymentQrUrl ? tournament.settings.qrPaymentOnly : undefined,
         }
       : undefined;
 

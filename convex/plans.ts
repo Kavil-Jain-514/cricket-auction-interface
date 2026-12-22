@@ -39,6 +39,20 @@ export function assertPlayerCapacity(
   }
 }
 
+/**
+ * Splitting a merged couple adds a row, and the plan counts rows, so it needs
+ * a free player slot. Merging freed one; it isn't kept back for the split.
+ */
+export function assertSplitCapacity(tournament: Doc<"tournaments">, existingPlayers: number): void {
+  const limits = planLimits(tournament);
+  if (limits && existingPlayers + 1 > limits.maxPlayers) {
+    const max = limits.maxPlayers;
+    throw new ConvexError(
+      `Splitting needs a free player slot: your ${planName(tournament)} plan allows ${max} player${max === 1 ? "" : "s"} and all are used. Remove a player or upgrade the tournament's plan, then split.`,
+    );
+  }
+}
+
 /** Plan, limits and current usage for the tournament's staff. */
 export const getPlanUsage = query({
   args: { tournamentId: v.id("tournaments") },

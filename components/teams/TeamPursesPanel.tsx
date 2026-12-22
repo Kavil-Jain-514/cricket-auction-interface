@@ -9,8 +9,7 @@ import { Doc, Id } from '@/convex/_generated/dataModel';
 import { Button } from '@/components/ui/button';
 import { AmountInput } from '@/components/ui/amount-input';
 import { formatCurrency, getErrorMessage } from '@/lib/utils';
-
-const MAX_PURSE = 1_000_000_000; // ₹100 Cr, as MAX_BASE_PURSE on the server
+import { teamPurseError } from '@/lib/teamPurseEdit';
 
 interface TeamPursesPanelProps {
   tournamentId: Id<'tournaments'>;
@@ -34,13 +33,7 @@ export function TeamPursesPanel({ tournamentId, basePurse, teams, locked }: Team
   const [saving, setSaving] = useState(false);
 
   const shown = (team: Doc<'teams'>) => (team._id in edits ? edits[team._id] : (team.purse ?? basePurse));
-  const errorFor = (team: Doc<'teams'>): string | null => {
-    const value = shown(team);
-    if (value === undefined || value <= 0) return 'Enter an amount above ₹0';
-    if (value > MAX_PURSE) return 'At most ₹100Cr';
-    if (value < team.purseSpent) return `Already spent ${formatCurrency(team.purseSpent)}`;
-    return null;
-  };
+  const errorFor = (team: Doc<'teams'>): string | null => teamPurseError(team, shown(team));
 
   // A purse equal to the base purse is saved as "follows the base purse".
   const changes = teams.flatMap((team) => {
@@ -49,7 +42,8 @@ export function TeamPursesPanel({ tournamentId, basePurse, teams, locked }: Team
     const next = value === basePurse ? null : (value ?? null);
     return next === (team.purse ?? null) ? [] : [{ teamId: team._id, purse: next }];
   });
-  const hasErrors = teams.some((team) => errorFor(team) !== null);
+  // Only the rows being changed can block Save.
+  const hasErrors = teams.some((team) => team._id in edits && errorFor(team) !== null);
   const customCount = teams.filter((team) => team.purse !== undefined).length;
 
   const save = async () => {

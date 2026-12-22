@@ -11,7 +11,7 @@ import { normalizePhone, partnerLabel, validateEntryFormat, validatePlayerFields
 import { genderValidator, partnerValidator } from "./ruleValidators";
 import { toPublicPlayer } from "./projections";
 import { captainIdsOf, categoryFor, effectiveBasePrice } from "./bidRules";
-import { assertPlayerCapacity } from "./plans";
+import { assertPlayerCapacity, assertSplitCapacity } from "./plans";
 import { orderForCouplePdf } from "./coupleEntries";
 import { coupleGenders, joinCouple, partnerFrom, rolesOf, separateCouple } from "./coupleRows";
 import { isAllowedPlayerPhoto } from "./uploads";
@@ -697,7 +697,7 @@ export const splitCouple = mutation({
       .query("players")
       .withIndex("by_tournament", (q) => q.eq("tournamentId", couple.tournamentId))
       .collect();
-    assertPlayerCapacity(tournament, players.length, 1);
+    assertSplitCapacity(tournament, players.length);
 
     const partnerId = await separateCouple(ctx, { ...couple, partner: couple.partner, mergedFrom: merged }, tournament, players);
 
