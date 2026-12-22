@@ -9,8 +9,14 @@
  */
 
 import type * as admin from "../admin.js";
+import type * as auctionBidding from "../auctionBidding.js";
+import type * as auctionControl from "../auctionControl.js";
 import type * as auctionCounts from "../auctionCounts.js";
 import type * as auctionLifecycle from "../auctionLifecycle.js";
+import type * as auctionLiveQueries from "../auctionLiveQueries.js";
+import type * as auctionRosterQueries from "../auctionRosterQueries.js";
+import type * as auctionRounds from "../auctionRounds.js";
+import type * as auctionSales from "../auctionSales.js";
 import type * as auctions from "../auctions.js";
 import type * as auth from "../auth.js";
 import type * as batch from "../batch.js";
@@ -22,6 +28,7 @@ import type * as coupleRows from "../coupleRows.js";
 import type * as crons from "../crons.js";
 import type * as emails from "../emails.js";
 import type * as fileCleanup from "../fileCleanup.js";
+import type * as functionDefs from "../functionDefs.js";
 import type * as groupDraws from "../groupDraws.js";
 import type * as http from "../http.js";
 import type * as idempotency from "../idempotency.js";
@@ -65,8 +72,14 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
+  auctionBidding: typeof auctionBidding;
+  auctionControl: typeof auctionControl;
   auctionCounts: typeof auctionCounts;
   auctionLifecycle: typeof auctionLifecycle;
+  auctionLiveQueries: typeof auctionLiveQueries;
+  auctionRosterQueries: typeof auctionRosterQueries;
+  auctionRounds: typeof auctionRounds;
+  auctionSales: typeof auctionSales;
   auctions: typeof auctions;
   auth: typeof auth;
   batch: typeof batch;
@@ -78,6 +91,7 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   emails: typeof emails;
   fileCleanup: typeof fileCleanup;
+  functionDefs: typeof functionDefs;
   groupDraws: typeof groupDraws;
   http: typeof http;
   idempotency: typeof idempotency;
