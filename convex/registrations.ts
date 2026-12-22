@@ -524,7 +524,15 @@ export const applyRegistrationPayment = internalMutation({
       }
       return { applied: false, reason: `registration is ${registration.status}; refund due` };
     }
-    await ctx.db.patch(registration._id, { ...paidPatch(registration), paymentMethod: "razorpay", paymentRef: args.paymentId });
+    // The verified payment is the fee. A screenshot still waiting to be checked
+    // may be a second payment: keep it in the review queue (AUDIT 2026-12 F-01).
+    const proofWaiting = proofAwaitsCheck(registration);
+    await ctx.db.patch(registration._id, {
+      ...paidPatch(registration),
+      paymentMethod: "razorpay",
+      paymentRef: args.paymentId,
+      ...(proofWaiting ? { possibleDoublePayment: true } : {}),
+    });
     if (order) await ctx.db.patch(order._id, { status: "paid", paymentRef: args.paymentId, paidAt: now });
     return { applied: true };
   },
@@ -603,6 +611,33 @@ export const markPaid = mutation({
       targetId: args.registrationId,
       previousData: { status: registration.status, paymentPending: registration.paymentPending },
       newData: { status: registration.status === "approved" ? "approved" : "paid", paymentMethod, fee: registration.fee },
+      tournamentId: registration.tournamentId,
+    });
+    return { success: true };
+  },
+});
+
+/**
+ * A reviewer has checked a possible double payment (a QR screenshot that was
+ * waiting when a Razorpay payment for the fee came in): any QR refund is
+ * settled outside the app. Owners and registration admins; audited.
+ */
+export const clearPossibleDoublePayment = mutation({
+  args: { registrationId: v.id("registrations") },
+  handler: async (ctx, args) => {
+    const registration = await ctx.db.get(args.registrationId);
+    if (!registration) throw new ConvexError("Registration not found");
+    const admin = await requireTournamentRole(ctx, registration.tournamentId, REVIEW_REGISTRATIONS);
+    if (registration.possibleDoublePayment !== true) throw new ConvexError("Nothing to check for this registration");
+    await ctx.db.patch(args.registrationId, { possibleDoublePayment: undefined });
+    await logAdminAction(ctx, {
+      userId: admin._id,
+      userEmail: admin.email,
+      action: "clear_possible_double_payment",
+      targetType: "registration",
+      targetId: args.registrationId,
+      previousData: { paymentRef: registration.paymentRef, paymentProofUrl: registration.paymentProofUrl, fee: registration.fee },
+      newData: { name: registration.name, possibleDoublePayment: false },
       tournamentId: registration.tournamentId,
     });
     return { success: true };
@@ -697,7 +732,7 @@ export const summary = query({
     for await (const r of ctx.db
       .query("registrations")
       .withIndex("by_tournament", (q) => q.eq("tournamentId", args.tournamentId))) {
-      if (r.status === "paid" || proofAwaitsCheck(r)) ready++;
+      if (r.status === "paid" || proofAwaitsCheck(r) || r.possibleDoublePayment === true) ready++;
       else if (r.status === "pending_payment") awaitingPayment++;
     }
     return {

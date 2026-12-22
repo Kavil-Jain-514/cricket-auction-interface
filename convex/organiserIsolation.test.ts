@@ -179,6 +179,8 @@ const MUTATIONS: Record<string, (as: Caller, fx: Fx) => Promise<unknown>> = {
   "registrations:approve": (as, fx) => as.mutation(api.registrations.approve, { registrationId: fx.registration }),
   "registrations:bulkApprove": (as, fx) => as.mutation(api.registrations.bulkApprove, { tournamentId: fx.tA }),
   "registrations:markPaid": (as, fx) => as.mutation(api.registrations.markPaid, { registrationId: fx.registration }),
+  "registrations:clearPossibleDoublePayment": (as, fx) =>
+    as.mutation(api.registrations.clearPossibleDoublePayment, { registrationId: fx.registration }),
   "registrations:setCategory": (as, fx) => as.mutation(api.registrations.setCategory, { registrationId: fx.registration }),
   "registrations:reject": (as, fx) => as.mutation(api.registrations.reject, { registrationId: fx.registration, reason: "x" }),
   "registrations:unapprove": (as, fx) => as.mutation(api.registrations.unapprove, { registrationId: fx.registration }),
