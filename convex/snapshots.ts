@@ -14,6 +14,7 @@ import { assertFitsOneTransaction } from "./batch";
 import { goLive, loadUnmergedSolos } from "./auctionLifecycle";
 import { unmergedSolosMessage } from "./coupleEntries";
 import { playerKey, restoreCouples } from "./coupleRows";
+import { planLimits } from "./planTiers";
 import { confirmsTournamentName } from "./validation";
 
 /** Rows per chunk: ~200 player docs is far below 1 MiB. */
@@ -193,10 +194,14 @@ export async function readSnapshotRows(
  * Rows a restore touches, from the snapshot's stored counts: it deletes the
  * current bids and events and re-inserts the snapshot's, and patches every
  * player and team, so twice the snapshot's size is the budget (PERF-004).
+ * A couple tournament also puts its couples back first (restoreCouples): one
+ * more pass over the players, plus a registration and a row write per couple,
+ * budgeted as twice the players (AUDIT 2026-12 F-03).
  */
-function restoreSize(snapshot: Doc<"tournamentSnapshots">): number {
+function restoreSize(snapshot: Doc<"tournamentSnapshots">, tournament: Doc<"tournaments"> | null): number {
   const { players, teams, bids, events } = snapshot.counts;
-  return 2 * (players + teams + bids + events);
+  const couplePass = tournament?.settings.format === "couple" ? 2 * players : 0;
+  return 2 * (players + teams + bids + events) + couplePass;
 }
 
 /** A stored row without its system fields, ready to insert again. */
@@ -336,7 +341,11 @@ async function applySnapshot(
 
   const repricedTeams = await recomputeTeamPurses(ctx, tournamentId);
   await syncTournamentAuctionCounts(ctx, tournamentId);
-  return { missing, repricedTeams };
+  // Splits put back players who were there in the snapshot, so a restore is
+  // allowed past the plan's player limit; the caller logs it (AUDIT 2026-12 F-04).
+  const limits = tournament && planLimits(tournament);
+  const overPlan = limits && players.length > limits.maxPlayers ? { players: players.length, maxPlayers: limits.maxPlayers } : undefined;
+  return { missing, repricedTeams, overPlan };
 }
 
 /**
@@ -362,16 +371,16 @@ export const restoreSnapshot = mutation({
       throw new ConvexError(`Type the tournament name (${tournament.name}) to confirm the restore`);
     }
 
-    assertFitsOneTransaction(restoreSize(snapshot), "restore");
+    assertFitsOneTransaction(restoreSize(snapshot, tournament), "restore");
     const undoSnapshotId = await takeSnapshot(ctx, snapshot.tournamentId, "before restore_snapshot", owner._id);
-    const { missing, repricedTeams } = await applySnapshot(ctx, snapshot, (status) => (status === "live" ? "paused" : status));
+    const { missing, repricedTeams, overPlan } = await applySnapshot(ctx, snapshot, (status) => (status === "live" ? "paused" : status));
     await logAdminAction(ctx, {
       userId: owner._id,
       userEmail: owner.email,
       action: "restore_snapshot",
       targetType: "tournament",
       targetId: snapshot.tournamentId,
-      newData: { snapshotId: snapshot._id, reason: snapshot.reason, undoSnapshotId, missing, repricedTeams },
+      newData: { snapshotId: snapshot._id, reason: snapshot.reason, undoSnapshotId, missing, repricedTeams, ...(overPlan ? { overPlan } : {}) },
       tournamentId: snapshot.tournamentId,
     });
     return { success: true as const, undoSnapshotId, missing };
@@ -423,9 +432,9 @@ export const endRehearsal = mutation({
     if (!room.rehearsal || !room.rehearsalSnapshotId) throw new ConvexError("This room is not in a rehearsal");
     const snapshot = await ctx.db.get(room.rehearsalSnapshotId);
     if (!snapshot) throw new ConvexError("The rehearsal's snapshot is missing; use Restart instead");
-    assertFitsOneTransaction(restoreSize(snapshot), "end the rehearsal");
+    assertFitsOneTransaction(restoreSize(snapshot, await ctx.db.get(room.tournamentId)), "end the rehearsal");
 
-    const { missing, repricedTeams } = await applySnapshot(ctx, snapshot, () => "waiting");
+    const { missing, repricedTeams, overPlan } = await applySnapshot(ctx, snapshot, () => "waiting");
     await ctx.db.patch(room._id, { rehearsal: undefined, rehearsalSnapshotId: undefined });
     await logAdminAction(ctx, {
       userId: owner._id,
@@ -433,7 +442,7 @@ export const endRehearsal = mutation({
       action: "end_rehearsal",
       targetType: "auction",
       targetId: room._id,
-      newData: { snapshotId: snapshot._id, missing, repricedTeams },
+      newData: { snapshotId: snapshot._id, missing, repricedTeams, ...(overPlan ? { overPlan } : {}) },
       tournamentId: room.tournamentId,
       auctionRoomId: room._id,
     });
