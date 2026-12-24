@@ -22,7 +22,8 @@ import { afterSubmitFailure, personKey } from '@/lib/registrationSubmit';
 import { formatRupees } from '@/convex/bidRules';
 import { DEFAULT_REQUIRED_FIELDS, missingPartnerField, missingRequiredField, validateAnswers, type StandardField } from '@/convex/registrationForm';
 import { RANKING_OPTIONS, togglePlayingStyle } from '@/convex/validation';
-import { CoupleMemberFields, EMPTY_MEMBER, memberToEntry, type MemberValues } from '@/components/registration/CoupleMemberFields';
+import { CoupleMemberFields, EMPTY_REGISTRATION_MEMBER, memberToEntry, type MemberValues } from '@/components/registration/CoupleMemberFields';
+import { chosenHand, HAND_OPTIONS, missingHandMessage, type HandChoice } from '@/lib/battingHand';
 import { CustomQuestions, answersToSubmit, type AnswerMap } from '@/components/registration/CustomQuestions';
 import { SponsorBand } from '@/components/registration/SponsorBand';
 import { RegistrationHeader } from '@/components/registration/RegistrationHeader';
@@ -71,7 +72,8 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
     phoneNumber: '',
     age: '',
     role: [] as string[],
-    battingBowlingHand: 'Right-handed' as 'Right-handed' | 'Left-handed',
+    // Nothing pre-selected: the registrant must choose (lib/battingHand.ts).
+    battingBowlingHand: '' as HandChoice,
     jerseyNumber: '',
     jerseyName: '',
     tshirtSize: '' as '' | (typeof TSHIRT_SIZES)[number],
@@ -85,8 +87,8 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
   const [photoUrl, setPhotoUrl] = useState<string | undefined>();
   // Couple tournaments: a couple (male + female member) or a solo entry.
   const [entryMode, setEntryMode] = useState<'couple' | 'solo'>('couple');
-  const [male, setMale] = useState<MemberValues>(EMPTY_MEMBER);
-  const [female, setFemale] = useState<MemberValues>(EMPTY_MEMBER);
+  const [male, setMale] = useState<MemberValues>(EMPTY_REGISTRATION_MEMBER);
+  const [female, setFemale] = useState<MemberValues>(EMPTY_REGISTRATION_MEMBER);
   const [answers, setAnswers] = useState<AnswerMap>({});
   const [answerErrors, setAnswerErrors] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState<'photo' | 'proof' | null>(null);
@@ -202,7 +204,7 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
       phoneNumber: form.phoneNumber,
       age: form.age.trim() ? Number(form.age) : undefined,
       role: form.role,
-      battingBowlingHand: form.battingBowlingHand,
+      battingBowlingHand: chosenHand(form.battingBowlingHand),
       jerseyNumber: form.jerseyNumber ? Number(form.jerseyNumber) : undefined,
       jerseyName: form.jerseyName.trim() || undefined,
       tshirtSize: form.tshirtSize || undefined,
@@ -215,6 +217,18 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
     if (submittingRef.current) return;
     // A photo or file still uploading would otherwise be left out without a word.
     if (uploadsInFlight > 0) return toast.error('Wait for the upload to finish');
+    // Required, with nothing pre-selected: say so before building the entry.
+    const handMissing = coupleEntry
+      ? missingHandMessage([
+          { who: 'the male member', hand: male.battingBowlingHand },
+          { who: 'the female member', hand: female.battingBowlingHand },
+        ])
+      : missingHandMessage([{ hand: form.battingBowlingHand }]);
+    if (handMissing) {
+      const blankId = !coupleEntry ? 'reg-hand' : male.battingBowlingHand ? 'reg-female-hand' : 'reg-male-hand';
+      document.getElementById(blankId)?.focus();
+      return toast.error(handMissing);
+    }
     const entry = entryFields();
     // The organiser's required standard details, for both members of a
     // couple: the same check the server runs.
@@ -433,7 +447,6 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
     );
   }
 
-  const isLeft = form.battingBowlingHand === 'Left-handed';
   const categoryPicker = categories.length > 0 && asks('category') && (
           <fieldset>
             <legend className="text-sm font-medium text-slate-300">{label('Your category', 'category')}</legend>
@@ -461,7 +474,7 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
           </fieldset>
   );
   // The organiser's toggles, for each couple member (photo and category are shared).
-  const memberRequired = { age: required.age, role: required.role, tshirtSize: required.tshirtSize, jerseyNumber: required.jerseyNumber };
+  const memberRequired = { age: required.age, role: required.role, tshirtSize: required.tshirtSize, jerseyNumber: required.jerseyNumber, hand: true };
   const memberHidden = { age: !asks('age'), role: !asks('role'), tshirtSize: !asks('tshirtSize'), jerseyNumber: !asks('jerseyNumber') };
 
   return shell(
@@ -593,15 +606,16 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
         {categoryPicker}
 
-        <div>
-          <Label className="text-slate-300">Batting / bowling hand</Label>
+        <div role="group" aria-labelledby="reg-hand-label" id="reg-hand" tabIndex={-1}>
+          <Label id="reg-hand-label" className="text-slate-300">Batting / bowling hand *</Label>
           <div className="mt-2 grid grid-cols-2 gap-1 rounded-lg border border-slate-700 bg-slate-800/60 p-1 sm:max-w-sm">
-            {(['Right-handed', 'Left-handed'] as const).map((hand) => {
-              const selected = hand === 'Left-handed' ? isLeft : !isLeft;
+            {HAND_OPTIONS.map((hand) => {
+              const selected = form.battingBowlingHand === hand;
               return (
                 <button
                   key={hand}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => patch({ battingBowlingHand: hand })}
                   className={cn('h-11 rounded-md text-sm font-medium transition', selected ? 'bg-blue-600 text-white shadow' : 'text-slate-300 hover:text-white')}
                 >
