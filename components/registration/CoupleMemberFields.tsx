@@ -8,6 +8,7 @@ import { PLAYER_TSHIRT_SIZES, type TshirtSize } from '@/components/players/Playe
 import { COUPLE_TYPE_OPTIONS } from '@/lib/couple';
 import { RANKING_OPTIONS, type Partner } from '@/convex/validation';
 import { cn, getRoleBadgeBg, PLAYER_ROLES } from '@/lib/utils';
+import { chosenHand, HAND_OPTIONS, type HandChoice } from '@/lib/battingHand';
 
 /** One couple member as the inputs hold it (numbers as typed). */
 export interface MemberValues {
@@ -20,7 +21,8 @@ export interface MemberValues {
    * as a solo player (any of PLAYER_ROLES). Replaces `type`.
    */
   roles?: string[];
-  battingBowlingHand: 'Right-handed' | 'Left-handed';
+  /** '' until chosen: the public registration form starts blank (EMPTY_REGISTRATION_MEMBER). */
+  battingBowlingHand: HandChoice;
   tshirtSize: '' | TshirtSize;
   jerseyNumber: string;
   ranking: string;
@@ -36,6 +38,9 @@ export const EMPTY_MEMBER: MemberValues = {
   ranking: '',
 };
 
+/** A couple member on the public registration form: the hand must be chosen, so none is pre-selected. */
+export const EMPTY_REGISTRATION_MEMBER: MemberValues = { ...EMPTY_MEMBER, battingBowlingHand: '' };
+
 const toNumber = (raw: string) => (raw.trim() ? Number(raw) : undefined);
 
 /** A member's values as the server takes them (the partner, or the male member's own fields). */
@@ -44,7 +49,8 @@ export function memberToEntry(m: MemberValues): Partner & { phoneNumber: string 
     phoneNumber: m.phoneNumber,
     age: toNumber(m.age),
     role: m.roles ?? (m.type ? [m.type] : []),
-    battingBowlingHand: m.battingBowlingHand,
+    // Throws on a blank: the registration form checks missingHandMessage first.
+    battingBowlingHand: chosenHand(m.battingBowlingHand),
     tshirtSize: m.tshirtSize || undefined,
     jerseyNumber: toNumber(m.jerseyNumber),
     ranking: toNumber(m.ranking),
@@ -74,8 +80,8 @@ interface CoupleMemberFieldsProps {
   idPrefix: string;
   value: MemberValues;
   onChange: (patch: Partial<MemberValues>) => void;
-  /** Which fields the organiser requires (adds " *"); ranking is always required. */
-  required?: { age?: boolean; role?: boolean; tshirtSize?: boolean; jerseyNumber?: boolean };
+  /** Which fields are required (adds " *"); ranking is always required. `hand`: the registration form. */
+  required?: { age?: boolean; role?: boolean; tshirtSize?: boolean; jerseyNumber?: boolean; hand?: boolean };
   /** Fields the organiser removed from the form (not shown). */
   hidden?: { age?: boolean; role?: boolean; tshirtSize?: boolean; jerseyNumber?: boolean };
 }
@@ -132,18 +138,21 @@ export function CoupleMemberFields({ title, idPrefix, value, onChange, required 
       </div>
       )}
 
-      <div role="group" aria-label={`${title} batting / bowling hand`} className="grid grid-cols-2 gap-1 rounded-lg border border-slate-700 bg-slate-800/60 p-1">
-        {(['Right-handed', 'Left-handed'] as const).map((hand) => (
-          <button
-            key={hand}
-            type="button"
-            aria-pressed={value.battingBowlingHand === hand}
-            onClick={() => onChange({ battingBowlingHand: hand })}
-            className={cn('h-10 rounded-md text-sm font-medium transition', value.battingBowlingHand === hand ? 'bg-blue-600 text-white shadow' : 'text-slate-300 hover:text-white')}
-          >
-            {hand}
-          </button>
-        ))}
+      <div role="group" aria-label={`${title} batting / bowling hand`} id={id('hand')} tabIndex={-1}>
+        <span className="text-sm font-medium text-slate-300">{label('Batting / bowling hand', required.hand)}</span>
+        <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg border border-slate-700 bg-slate-800/60 p-1">
+          {HAND_OPTIONS.map((hand) => (
+            <button
+              key={hand}
+              type="button"
+              aria-pressed={value.battingBowlingHand === hand}
+              onClick={() => onChange({ battingBowlingHand: hand })}
+              className={cn('h-11 rounded-md text-sm font-medium transition', value.battingBowlingHand === hand ? 'bg-blue-600 text-white shadow' : 'text-slate-300 hover:text-white')}
+            >
+              {hand}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">

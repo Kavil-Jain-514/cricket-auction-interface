@@ -22,21 +22,19 @@ import { afterSubmitFailure, personKey } from '@/lib/registrationSubmit';
 import { formatRupees } from '@/convex/bidRules';
 import { DEFAULT_REQUIRED_FIELDS, missingPartnerField, missingRequiredField, validateAnswers, type StandardField } from '@/convex/registrationForm';
 import { RANKING_OPTIONS, togglePlayingStyle } from '@/convex/validation';
-import { CoupleMemberFields, EMPTY_MEMBER, memberToEntry, type MemberValues } from '@/components/registration/CoupleMemberFields';
+import { CoupleMemberFields, EMPTY_REGISTRATION_MEMBER, memberToEntry, type MemberValues } from '@/components/registration/CoupleMemberFields';
+import { chosenHand, HAND_OPTIONS, missingHandMessage, type HandChoice } from '@/lib/battingHand';
 import { CustomQuestions, answersToSubmit, type AnswerMap } from '@/components/registration/CustomQuestions';
 import { SponsorBand } from '@/components/registration/SponsorBand';
 import { RegistrationHeader } from '@/components/registration/RegistrationHeader';
+import { RegistrationSteps } from '@/components/registration/RegistrationSteps';
+import { feeNotice, paymentProgress, submitLabel, type PayStep } from '@/lib/registrationSteps';
 import { Logo } from '@/components/ds/logo';
 
 // Same limits as /api/upload.
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const TSHIRT_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL'] as const;
-
-// "qr": showing the QR, waiting for the screenshot. "offline": paying in person.
-// "saved": an earlier attempt whose answer was lost turned out to have been
-// saved, so there is no registration id to pay against here.
-type PayStep = 'choose' | 'qr' | 'offline' | 'paid' | 'saved';
 
 const BUSY_NOTE = 'Lots of people are registering right now, you are in line. Retrying…';
 const SLOW_NOTE = 'Your connection is slow or offline. Keep this page open: your registration is sent as soon as it is back.';
@@ -71,7 +69,8 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
     phoneNumber: '',
     age: '',
     role: [] as string[],
-    battingBowlingHand: 'Right-handed' as 'Right-handed' | 'Left-handed',
+    // Nothing pre-selected: the registrant must choose (lib/battingHand.ts).
+    battingBowlingHand: '' as HandChoice,
     jerseyNumber: '',
     jerseyName: '',
     tshirtSize: '' as '' | (typeof TSHIRT_SIZES)[number],
@@ -85,8 +84,8 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
   const [photoUrl, setPhotoUrl] = useState<string | undefined>();
   // Couple tournaments: a couple (male + female member) or a solo entry.
   const [entryMode, setEntryMode] = useState<'couple' | 'solo'>('couple');
-  const [male, setMale] = useState<MemberValues>(EMPTY_MEMBER);
-  const [female, setFemale] = useState<MemberValues>(EMPTY_MEMBER);
+  const [male, setMale] = useState<MemberValues>(EMPTY_REGISTRATION_MEMBER);
+  const [female, setFemale] = useState<MemberValues>(EMPTY_REGISTRATION_MEMBER);
   const [answers, setAnswers] = useState<AnswerMap>({});
   const [answerErrors, setAnswerErrors] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState<'photo' | 'proof' | null>(null);
@@ -105,6 +104,11 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
   const patch = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
   const setStep = (step: PayStep) => setDone((d) => (d ? { ...d, step } : d));
+  /** Leaves the form for the payment / confirmation screen, from the top (the form is long). */
+  const finish = (next: Done) => {
+    setDone(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   /** Direct, signed upload to Cloudinary; returns the image URL. Counted while it runs. */
   const uploadImage = async (file: File): Promise<string | null> => {
@@ -202,7 +206,7 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
       phoneNumber: form.phoneNumber,
       age: form.age.trim() ? Number(form.age) : undefined,
       role: form.role,
-      battingBowlingHand: form.battingBowlingHand,
+      battingBowlingHand: chosenHand(form.battingBowlingHand),
       jerseyNumber: form.jerseyNumber ? Number(form.jerseyNumber) : undefined,
       jerseyName: form.jerseyName.trim() || undefined,
       tshirtSize: form.tshirtSize || undefined,
@@ -215,6 +219,18 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
     if (submittingRef.current) return;
     // A photo or file still uploading would otherwise be left out without a word.
     if (uploadsInFlight > 0) return toast.error('Wait for the upload to finish');
+    // Required, with nothing pre-selected: say so before building the entry.
+    const handMissing = coupleEntry
+      ? missingHandMessage([
+          { who: 'the male member', hand: male.battingBowlingHand },
+          { who: 'the female member', hand: female.battingBowlingHand },
+        ])
+      : missingHandMessage([{ hand: form.battingBowlingHand }]);
+    if (handMissing) {
+      const blankId = !coupleEntry ? 'reg-hand' : male.battingBowlingHand ? 'reg-female-hand' : 'reg-male-hand';
+      document.getElementById(blankId)?.focus();
+      return toast.error(handMissing);
+    }
     const entry = entryFields();
     // The organiser's required standard details, for both members of a
     // couple: the same check the server runs.
@@ -257,13 +273,13 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
       // Also when the server recognised this browser's earlier entry
       // (alreadyRegistered): it comes back with its id, so paying still works.
       ambiguousFor.current = null;
-      setDone({ registrationId: res.registrationId, needsPayment: res.needsPayment, fee: res.fee, step: res.needsPayment ? 'choose' : 'paid' });
+      finish({ registrationId: res.registrationId, needsPayment: res.needsPayment, fee: res.fee, step: res.needsPayment ? 'choose' : 'paid' });
     } catch (error) {
       const outcome = afterSubmitFailure(ambiguousFor.current, person, error);
       ambiguousFor.current = outcome.ambiguousFor;
       if (outcome.show === 'saved') {
         const fee = (coupleEntry ? info?.coupleFee : info?.fee) ?? 0;
-        setDone({ needsPayment: fee > 0, fee, step: 'saved' });
+        finish({ needsPayment: fee > 0, fee, step: 'saved' });
       } else {
         toast.error(outcome.message);
       }
@@ -356,7 +372,10 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
   if (done) {
     const fee = formatRupees(done.fee);
+    const progress = paymentProgress({ fee: done.needsPayment ? done.fee : 0, step: done.step });
     return shell(
+      <>
+      {progress && <RegistrationSteps {...progress} fee={done.fee} />}
       <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4 text-center">
         {done.step === 'paid' && (
           <>
@@ -395,8 +414,8 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
         {done.step === 'choose' && (
           <>
             <Wallet className="mx-auto w-12 h-12 text-blue-400" />
-            <h2 className="text-xl font-bold">Almost done: pay the {fee} fee</h2>
-            <p className="text-sm text-slate-400">Your entry is saved. The organiser reviews it once the fee is paid.</p>
+            <h2 className="text-xl font-bold">Last step: pay the {fee} fee</h2>
+            <p className="text-sm text-slate-400">Your details are saved. Pay now to finish registering; the organiser reviews your entry once the fee is paid.</p>
             <Button onClick={info.paymentQrUrl ? () => setStep('qr') : payOnline} disabled={paying} className="w-full h-11">
               {paying ? 'Opening…' : `Pay ${fee}`}
             </Button>
@@ -429,11 +448,11 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
             )}
           </>
         )}
-      </div>,
+      </div>
+      </>,
     );
   }
 
-  const isLeft = form.battingBowlingHand === 'Left-handed';
   const categoryPicker = categories.length > 0 && asks('category') && (
           <fieldset>
             <legend className="text-sm font-medium text-slate-300">{label('Your category', 'category')}</legend>
@@ -461,10 +480,13 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
           </fieldset>
   );
   // The organiser's toggles, for each couple member (photo and category are shared).
-  const memberRequired = { age: required.age, role: required.role, tshirtSize: required.tshirtSize, jerseyNumber: required.jerseyNumber };
+  const memberRequired = { age: required.age, role: required.role, tshirtSize: required.tshirtSize, jerseyNumber: required.jerseyNumber, hand: true };
   const memberHidden = { age: !asks('age'), role: !asks('role'), tshirtSize: !asks('tshirtSize'), jerseyNumber: !asks('jerseyNumber') };
 
+  const formProgress = paymentProgress({ fee: entryFee });
   return shell(
+    <>
+    {formProgress && <RegistrationSteps {...formProgress} fee={entryFee} />}
     <form onSubmit={handleSubmit} className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
       {info.onePerDevice && (
         <p className="rounded-lg bg-slate-800 px-3 py-2 text-sm text-slate-300">
@@ -489,7 +511,12 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
       {entryFee > 0 && (
         <p className="rounded-lg bg-blue-500/10 px-3 py-2 text-sm text-blue-200">
-          {coupleFormat ? `${coupleEntry ? 'Couple' : 'Solo'} registration fee` : 'Registration fee'}: {formatRupees(entryFee)}, paid after you submit{info.paymentQrUrl ? ' by scanning the organiser’s QR' : ''}{qrOnly ? '' : ' or in person'}.
+          {feeNotice({
+            label: coupleFormat ? `${coupleEntry ? 'Couple' : 'Solo'} registration fee` : 'Registration fee',
+            fee: entryFee,
+            paysByQr: !!info.paymentQrUrl,
+            qrOnly,
+          })}
         </p>
       )}
 
@@ -593,15 +620,16 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
         {categoryPicker}
 
-        <div>
-          <Label className="text-slate-300">Batting / bowling hand</Label>
+        <div role="group" aria-labelledby="reg-hand-label" id="reg-hand" tabIndex={-1}>
+          <Label id="reg-hand-label" className="text-slate-300">Batting / bowling hand *</Label>
           <div className="mt-2 grid grid-cols-2 gap-1 rounded-lg border border-slate-700 bg-slate-800/60 p-1 sm:max-w-sm">
-            {(['Right-handed', 'Left-handed'] as const).map((hand) => {
-              const selected = hand === 'Left-handed' ? isLeft : !isLeft;
+            {HAND_OPTIONS.map((hand) => {
+              const selected = form.battingBowlingHand === hand;
               return (
                 <button
                   key={hand}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => patch({ battingBowlingHand: hand })}
                   className={cn('h-11 rounded-md text-sm font-medium transition', selected ? 'bg-blue-600 text-white shadow' : 'text-slate-300 hover:text-white')}
                 >
@@ -669,9 +697,10 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
       </label>
       <p className="text-xs text-slate-400">Your phone number is only shared with the organiser. Reply STOP on WhatsApp at any time to stop the messages.</p>
 
-      <Button type="submit" disabled={submitting || uploading !== null || uploadsInFlight > 0} className="w-full h-11">
-        {submitting ? 'Submitting…' : 'Register'}
+      <Button type="submit" disabled={submitting || uploading !== null || uploadsInFlight > 0} className="w-full h-auto min-h-11 whitespace-normal py-2 text-center">
+        {submitLabel(entryFee, submitting)}
       </Button>
-    </form>,
+    </form>
+    </>,
   );
 }
