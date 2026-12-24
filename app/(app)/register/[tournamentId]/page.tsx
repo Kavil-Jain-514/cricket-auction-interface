@@ -27,17 +27,14 @@ import { chosenHand, HAND_OPTIONS, missingHandMessage, type HandChoice } from '@
 import { CustomQuestions, answersToSubmit, type AnswerMap } from '@/components/registration/CustomQuestions';
 import { SponsorBand } from '@/components/registration/SponsorBand';
 import { RegistrationHeader } from '@/components/registration/RegistrationHeader';
+import { RegistrationSteps } from '@/components/registration/RegistrationSteps';
+import { feeNotice, paymentProgress, submitLabel, type PayStep } from '@/lib/registrationSteps';
 import { Logo } from '@/components/ds/logo';
 
 // Same limits as /api/upload.
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const TSHIRT_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL'] as const;
-
-// "qr": showing the QR, waiting for the screenshot. "offline": paying in person.
-// "saved": an earlier attempt whose answer was lost turned out to have been
-// saved, so there is no registration id to pay against here.
-type PayStep = 'choose' | 'qr' | 'offline' | 'paid' | 'saved';
 
 const BUSY_NOTE = 'Lots of people are registering right now, you are in line. Retrying…';
 const SLOW_NOTE = 'Your connection is slow or offline. Keep this page open: your registration is sent as soon as it is back.';
@@ -107,6 +104,11 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
   const patch = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
   const setStep = (step: PayStep) => setDone((d) => (d ? { ...d, step } : d));
+  /** Leaves the form for the payment / confirmation screen, from the top (the form is long). */
+  const finish = (next: Done) => {
+    setDone(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   /** Direct, signed upload to Cloudinary; returns the image URL. Counted while it runs. */
   const uploadImage = async (file: File): Promise<string | null> => {
@@ -271,13 +273,13 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
       // Also when the server recognised this browser's earlier entry
       // (alreadyRegistered): it comes back with its id, so paying still works.
       ambiguousFor.current = null;
-      setDone({ registrationId: res.registrationId, needsPayment: res.needsPayment, fee: res.fee, step: res.needsPayment ? 'choose' : 'paid' });
+      finish({ registrationId: res.registrationId, needsPayment: res.needsPayment, fee: res.fee, step: res.needsPayment ? 'choose' : 'paid' });
     } catch (error) {
       const outcome = afterSubmitFailure(ambiguousFor.current, person, error);
       ambiguousFor.current = outcome.ambiguousFor;
       if (outcome.show === 'saved') {
         const fee = (coupleEntry ? info?.coupleFee : info?.fee) ?? 0;
-        setDone({ needsPayment: fee > 0, fee, step: 'saved' });
+        finish({ needsPayment: fee > 0, fee, step: 'saved' });
       } else {
         toast.error(outcome.message);
       }
@@ -370,7 +372,10 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
   if (done) {
     const fee = formatRupees(done.fee);
+    const progress = paymentProgress({ fee: done.needsPayment ? done.fee : 0, step: done.step });
     return shell(
+      <>
+      {progress && <RegistrationSteps {...progress} fee={done.fee} />}
       <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4 text-center">
         {done.step === 'paid' && (
           <>
@@ -409,8 +414,8 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
         {done.step === 'choose' && (
           <>
             <Wallet className="mx-auto w-12 h-12 text-blue-400" />
-            <h2 className="text-xl font-bold">Almost done: pay the {fee} fee</h2>
-            <p className="text-sm text-slate-400">Your entry is saved. The organiser reviews it once the fee is paid.</p>
+            <h2 className="text-xl font-bold">Last step: pay the {fee} fee</h2>
+            <p className="text-sm text-slate-400">Your details are saved. Pay now to finish registering; the organiser reviews your entry once the fee is paid.</p>
             <Button onClick={info.paymentQrUrl ? () => setStep('qr') : payOnline} disabled={paying} className="w-full h-11">
               {paying ? 'Opening…' : `Pay ${fee}`}
             </Button>
@@ -443,7 +448,8 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
             )}
           </>
         )}
-      </div>,
+      </div>
+      </>,
     );
   }
 
@@ -477,7 +483,10 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
   const memberRequired = { age: required.age, role: required.role, tshirtSize: required.tshirtSize, jerseyNumber: required.jerseyNumber, hand: true };
   const memberHidden = { age: !asks('age'), role: !asks('role'), tshirtSize: !asks('tshirtSize'), jerseyNumber: !asks('jerseyNumber') };
 
+  const formProgress = paymentProgress({ fee: entryFee });
   return shell(
+    <>
+    {formProgress && <RegistrationSteps {...formProgress} fee={entryFee} />}
     <form onSubmit={handleSubmit} className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
       {info.onePerDevice && (
         <p className="rounded-lg bg-slate-800 px-3 py-2 text-sm text-slate-300">
@@ -502,7 +511,12 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
       {entryFee > 0 && (
         <p className="rounded-lg bg-blue-500/10 px-3 py-2 text-sm text-blue-200">
-          {coupleFormat ? `${coupleEntry ? 'Couple' : 'Solo'} registration fee` : 'Registration fee'}: {formatRupees(entryFee)}, paid after you submit{info.paymentQrUrl ? ' by scanning the organiser’s QR' : ''}{qrOnly ? '' : ' or in person'}.
+          {feeNotice({
+            label: coupleFormat ? `${coupleEntry ? 'Couple' : 'Solo'} registration fee` : 'Registration fee',
+            fee: entryFee,
+            paysByQr: !!info.paymentQrUrl,
+            qrOnly,
+          })}
         </p>
       )}
 
@@ -684,8 +698,9 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
       <p className="text-xs text-slate-400">Your phone number is only shared with the organiser. Reply STOP on WhatsApp at any time to stop the messages.</p>
 
       <Button type="submit" disabled={submitting || uploading !== null || uploadsInFlight > 0} className="w-full h-11">
-        {submitting ? 'Submitting…' : 'Register'}
+        {submitLabel(entryFee, submitting)}
       </Button>
-    </form>,
+    </form>
+    </>,
   );
 }
