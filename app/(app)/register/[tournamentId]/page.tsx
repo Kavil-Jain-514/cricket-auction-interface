@@ -697,7 +697,7 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
       </label>
       <p className="text-xs text-slate-400">Your phone number is only shared with the organiser. Reply STOP on WhatsApp at any time to stop the messages.</p>
 
-      <Button type="submit" disabled={submitting || uploading !== null || uploadsInFlight > 0} className="w-full h-11">
+      <Button type="submit" disabled={submitting || uploading !== null || uploadsInFlight > 0} className="w-full h-auto min-h-11 whitespace-normal py-2 text-center">
         {submitLabel(entryFee, submitting)}
       </Button>
     </form>

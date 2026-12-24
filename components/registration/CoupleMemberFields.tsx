@@ -147,7 +147,7 @@ export function CoupleMemberFields({ title, idPrefix, value, onChange, required 
               type="button"
               aria-pressed={value.battingBowlingHand === hand}
               onClick={() => onChange({ battingBowlingHand: hand })}
-              className={cn('h-10 rounded-md text-sm font-medium transition', value.battingBowlingHand === hand ? 'bg-blue-600 text-white shadow' : 'text-slate-300 hover:text-white')}
+              className={cn('h-11 rounded-md text-sm font-medium transition', value.battingBowlingHand === hand ? 'bg-blue-600 text-white shadow' : 'text-slate-300 hover:text-white')}
             >
               {hand}
             </button>

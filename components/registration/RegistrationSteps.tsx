@@ -20,7 +20,7 @@ export function RegistrationSteps({ current, done, fee }: PaymentProgress & { fe
           const complete = done || n < current;
           const active = !done && n === current;
           return (
-            <li key={name} aria-current={active ? 'step' : undefined} className="flex min-w-0 flex-1 items-center gap-2">
+            <li key={name} aria-current={active ? 'step' : undefined} className={cn('flex min-w-0 items-center gap-2', n < steps.length && 'flex-1')}>
               <span
                 aria-hidden="true"
                 className={cn(
@@ -30,10 +30,10 @@ export function RegistrationSteps({ current, done, fee }: PaymentProgress & { fe
               >
                 {complete ? <Check className="h-4 w-4" /> : n}
               </span>
-              <span className={cn('truncate text-sm font-medium', active ? 'text-white' : complete ? 'text-slate-300' : 'text-slate-500')}>
+              <span className={cn('text-sm font-medium leading-tight', active ? 'text-white' : complete ? 'text-slate-300' : 'text-slate-500')}>
                 {name}{complete && <span className="sr-only"> (done)</span>}
               </span>
-              {n < steps.length && <span aria-hidden="true" className={cn('h-px flex-1', complete ? 'bg-green-500/60' : 'bg-slate-700')} />}
+              {n < steps.length && <span aria-hidden="true" className={cn('h-px min-w-4 flex-1', complete ? 'bg-green-500/60' : 'bg-slate-700')} />}
             </li>
           );
         })}
