@@ -86,6 +86,23 @@ const CATEGORIES: Settings["categories"] = [
 const registrations = (t: ReturnType<typeof convexTest>) => t.run((ctx) => ctx.db.query("registrations").collect());
 
 describe("public submission", () => {
+  // The form makes the registrant choose (no pre-selected hand); the server
+  // refuses an entry without one, for the registrant and a couple partner.
+  test("the batting / bowling hand is required, for a couple's partner too", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    const { battingBowlingHand: _hand, ...noHand } = entry();
+    await expect(t.mutation(api.registrations.submit, { tournamentId, ...noHand } as never)).rejects.toThrow(/Validator error/);
+    await expect(t.mutation(api.registrations.submit, { tournamentId, ...entry({ battingBowlingHand: "" }) } as never)).rejects.toThrow(/Validator error/);
+
+    const couples = await setup(t, { format: "couple" });
+    const partner = { phoneNumber: "9123456780", role: ["Bowler"], ranking: 9 };
+    await expect(
+      t.mutation(api.registrations.submit, { tournamentId: couples.tournamentId, ...entry({ ranking: 8, partner }) } as never),
+    ).rejects.toThrow(/Validator error/);
+    expect(await registrations(t)).toEqual([]);
+  });
+
   test("anonymous submission works while registration is open; free = ready for review", async () => {
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);
