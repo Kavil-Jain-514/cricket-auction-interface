@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { feeNotice, paymentProgress, submitLabel } from "./registrationSteps";
+import { doneHeading, feeNotice, paymentProgress, submitLabel, warnsBeforeLeaving } from "./registrationSteps";
 
 describe("submitLabel", () => {
   test("a paid registration says the next step is payment, with the amount", () => {
@@ -50,5 +50,27 @@ describe("paymentProgress", () => {
     expect(paymentProgress({ fee: 0, step: "paid" })).toBeNull();
     expect(paymentProgress({ fee: 200, step: "offline" })).toBeNull();
     expect(paymentProgress({ fee: 200, step: "saved" })).toBeNull();
+  });
+});
+
+describe("doneHeading", () => {
+  test("only a free or paid entry is told it is registered", () => {
+    expect(doneHeading("paid", true)).toBe("You're registered");
+    expect(doneHeading("paid", false)).toBe("You're registered");
+    expect(doneHeading("saved", false)).toBe("You're registered");
+  });
+
+  test("an entry still owing the fee is not", () => {
+    expect(doneHeading("offline", true)).toBe("Almost done: pay in person");
+    expect(doneHeading("saved", true)).toBe("Your details are saved");
+  });
+});
+
+describe("warnsBeforeLeaving", () => {
+  test("the payment screens warn before the page is closed; the rest don't", () => {
+    expect(warnsBeforeLeaving("choose")).toBe(true);
+    expect(warnsBeforeLeaving("qr")).toBe(true);
+    for (const step of ["paid", "offline", "saved"] as const) expect(warnsBeforeLeaving(step)).toBe(false);
+    expect(warnsBeforeLeaving(undefined)).toBe(false);
   });
 });
