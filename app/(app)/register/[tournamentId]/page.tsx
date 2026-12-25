@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useRef, useState } from 'react';
+import { use, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAction, useMutation, useQuery } from 'convex/react';
 import { Activity, Check, CheckCircle2, ClipboardList, ImageUp, QrCode, Tag, Upload, UserRound, Users, Wallet } from 'lucide-react';
@@ -28,7 +28,7 @@ import { CustomQuestions, answersToSubmit, type AnswerMap } from '@/components/r
 import { SponsorBand } from '@/components/registration/SponsorBand';
 import { RegistrationHeader } from '@/components/registration/RegistrationHeader';
 import { RegistrationSteps } from '@/components/registration/RegistrationSteps';
-import { feeNotice, paymentProgress, submitLabel, type PayStep } from '@/lib/registrationSteps';
+import { doneHeading, feeNotice, paymentProgress, submitLabel, warnsBeforeLeaving, type PayStep } from '@/lib/registrationSteps';
 import { Logo } from '@/components/ds/logo';
 
 // Same limits as /api/upload.
@@ -104,6 +104,15 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
   const patch = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
   const setStep = (step: PayStep) => setDone((d) => (d ? { ...d, step } : d));
+  // An unpaid entry isn't registered: the browser asks before the payment
+  // screens are closed or reloaded.
+  const payStep = done?.step;
+  useEffect(() => {
+    if (!warnsBeforeLeaving(payStep)) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [payStep]);
   /** Leaves the form for the payment / confirmation screen, from the top (the form is long). */
   const finish = (next: Done) => {
     setDone(next);
@@ -380,7 +389,7 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
         {done.step === 'paid' && (
           <>
             <CheckCircle2 className="mx-auto w-12 h-12 text-green-400" />
-            <h2 className="text-xl font-bold">You&apos;re registered</h2>
+            <h2 className="text-xl font-bold">{doneHeading('paid', done.needsPayment)}</h2>
             <p className="text-sm text-slate-400">
               {done.needsPayment ? 'Payment received. ' : ''}The organiser will review your entry before the auction.
             </p>
@@ -389,14 +398,14 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
         {done.step === 'saved' && (
           <>
-            <CheckCircle2 className="mx-auto w-12 h-12 text-green-400" />
-            <h2 className="text-xl font-bold">You&apos;re registered</h2>
+            {done.needsPayment ? <Wallet className="mx-auto w-12 h-12 text-amber-400" /> : <CheckCircle2 className="mx-auto w-12 h-12 text-green-400" />}
+            <h2 className="text-xl font-bold">{doneHeading('saved', done.needsPayment)}</h2>
             <p className="text-sm text-slate-400">
               Your entry was saved on an earlier try, but this page lost the answer, so it can&apos;t take the fee here.{' '}
               {done.needsPayment
                 ? qrOnly
-                  ? `Ask the organiser for their payment QR to pay the ${fee} fee; they'll mark it received. `
-                  : `Pay the ${fee} fee to the organiser in person (or ask them for the payment QR); they'll mark it received. `
+                  ? `Ask the organiser for their payment QR to pay the ${fee} fee. You're registered once they mark it received. `
+                  : `Pay the ${fee} fee to the organiser in person (or ask them for the payment QR). You're registered once they mark it received. `
                 : ''}
               The organiser will review your entry before the auction.
             </p>
@@ -405,9 +414,11 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
 
         {done.step === 'offline' && (
           <>
-            <CheckCircle2 className="mx-auto w-12 h-12 text-green-400" />
-            <h2 className="text-xl font-bold">You&apos;re registered</h2>
-            <p className="text-sm text-slate-400">Pay the {fee} fee to the organiser in person. Your entry is confirmed once they mark it received.</p>
+            <Wallet className="mx-auto w-12 h-12 text-amber-400" />
+            <h2 className="text-xl font-bold">{doneHeading('offline', true)}</h2>
+            <p className="text-sm text-slate-400">
+              Your details are saved. Pay the {fee} fee to the organiser in person: you&apos;re registered, and get the confirmation, once they mark it received.
+            </p>
           </>
         )}
 
@@ -416,6 +427,9 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
             <Wallet className="mx-auto w-12 h-12 text-blue-400" />
             <h2 className="text-xl font-bold">Last step: pay the {fee} fee</h2>
             <p className="text-sm text-slate-400">Your details are saved. Pay now to finish registering; the organiser reviews your entry once the fee is paid.</p>
+            <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+              You&apos;re not registered until the fee is paid. If you close this page now, your entry won&apos;t count.
+            </p>
             <Button onClick={info.paymentQrUrl ? () => setStep('qr') : payOnline} disabled={paying} className="w-full h-11">
               {paying ? 'Opening…' : `Pay ${fee}`}
             </Button>
@@ -436,6 +450,9 @@ export default function RegisterPage({ params }: { params: Promise<{ tournamentI
               <li>2. Take a screenshot of the successful payment.</li>
               <li>3. Upload it below to finish registering.</li>
             </ol>
+            <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+              You&apos;re registered once the screenshot is uploaded. Keep this page open while you pay.
+            </p>
             <label className={cn('flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-blue-600 text-sm font-semibold text-white hover:bg-blue-700', uploading && 'pointer-events-none opacity-60')}>
               <ImageUp className="h-4 w-4" />
               {uploading === 'proof' ? 'Uploading…' : 'Upload payment screenshot'}

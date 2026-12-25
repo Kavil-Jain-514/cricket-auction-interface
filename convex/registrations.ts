@@ -435,13 +435,26 @@ export const submit = mutation({
       fee,
       createdAt: now,
     });
-    // Only queues a message (if they opted in); sending happens elsewhere and
-    // can never fail the registration.
-    const registration = await ctx.db.get(registrationId);
-    if (registration) await enqueueRegistrationNotification(ctx, "registration_received", { registration, tournament });
+    // A free entry is registered now. One with a fee is registered only once
+    // the fee is covered (confirmRegistration): closing the page before paying
+    // sends nothing.
+    if (fee === 0) await confirmRegistration(ctx, registrationId, tournament);
     return { success: true as const, registrationId, needsPayment: fee > 0, fee };
   },
 });
+
+/**
+ * Queue the "you're registered" WhatsApp message (if they opted in): on submit
+ * for a free entry, otherwise once the fee is covered (a QR screenshot, a
+ * verified Razorpay payment, or the organiser marking it received). Callers
+ * skip an entry the organiser already approved: its approval message covers
+ * it. Only queues; sending happens elsewhere and never fails the caller.
+ * Sent at most once per registration (the outbox dedupes it).
+ */
+async function confirmRegistration(ctx: MutationCtx, registrationId: Id<"registrations">, tournament: Doc<"tournaments"> | null) {
+  const registration = await ctx.db.get(registrationId);
+  if (registration && tournament) await enqueueRegistrationNotification(ctx, "registration_received", { registration, tournament });
+}
 
 /** Checkouts a registrant may open; more than this is abuse, not a retry. */
 const MAX_ORDERS_PER_REGISTRATION = 10;
@@ -531,6 +544,9 @@ export const applyRegistrationPayment = internalMutation({
       ...(proofWaiting ? { possibleDoublePayment: true } : {}),
     });
     if (order) await ctx.db.patch(order._id, { status: "paid", paymentRef: args.paymentId, paidAt: now });
+    if (registration.status !== "approved") {
+      await confirmRegistration(ctx, registration._id, await ctx.db.get(registration.tournamentId));
+    }
     return { applied: true };
   },
 });
@@ -562,6 +578,7 @@ export const submitPaymentProof = mutation({
       paymentMethod: "qr",
       paymentProofUrl: args.proofUrl,
     });
+    if (registration.status !== "approved") await confirmRegistration(ctx, args.registrationId, tournament);
     return { success: true };
   },
 });
@@ -610,6 +627,9 @@ export const markPaid = mutation({
       newData: { status: registration.status === "approved" ? "approved" : "paid", paymentMethod, fee: registration.fee },
       tournamentId: registration.tournamentId,
     });
+    if (registration.status !== "approved") {
+      await confirmRegistration(ctx, args.registrationId, await ctx.db.get(registration.tournamentId));
+    }
     return { success: true };
   },
 });

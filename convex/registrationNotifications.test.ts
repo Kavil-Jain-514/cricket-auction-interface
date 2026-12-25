@@ -167,6 +167,84 @@ describe("registration messages", () => {
   });
 });
 
+describe("a registration with a fee is confirmed only once the fee is covered", () => {
+  const QR = "https://res.cloudinary.com/demo/image/upload/qr.png";
+  const PROOF = "https://res.cloudinary.com/demo/image/upload/proof.png";
+  const RAZORPAY_SECRET = "whsec_test";
+  const kinds = async (t: ReturnType<typeof convexTest>) => (await outbox(t)).map((r) => r.kind).sort();
+
+  async function razorpayPaid(t: ReturnType<typeof convexTest>, registrationId: string) {
+    const body = JSON.stringify({
+      event: "order.paid",
+      payload: {
+        payment: { entity: { id: "pay_1", amount: 30_000, order_id: "o1" } },
+        order: { entity: { id: "o1", amount: 30_000, notes: { registrationId } } },
+      },
+    });
+    return await t.fetch("/razorpay/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Razorpay-Signature": await hmacHex(RAZORPAY_SECRET, body) },
+      body,
+    });
+  }
+
+  beforeEach(() => {
+    process.env.RAZORPAY_WEBHOOK_SECRET = RAZORPAY_SECRET;
+  });
+  afterEach(() => {
+    delete process.env.RAZORPAY_WEBHOOK_SECRET;
+  });
+
+  test("submitting and leaving without paying sends nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300, paymentQrUrl: QR });
+    const res = await t.mutation(api.registrations.submit, entry(tournamentId));
+    expect(res).toMatchObject({ needsPayment: true, fee: 300 });
+    expect(await outbox(t)).toEqual([]);
+  });
+
+  test("uploading the QR payment screenshot confirms it, once", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300, paymentQrUrl: QR });
+    const { registrationId } = await t.mutation(api.registrations.submit, entry(tournamentId));
+    await t.mutation(api.registrations.submitPaymentProof, { registrationId: registrationId!, proofUrl: PROOF });
+    expect(await kinds(t)).toEqual(["registration_received"]);
+    // The owner confirming the screenshot doesn't send it again.
+    await t.withIdentity(OWNER).mutation(api.registrations.approve, { registrationId: registrationId! });
+    expect(await kinds(t)).toEqual(["registration_approved", "registration_received"]);
+  });
+
+  test("a verified Razorpay payment confirms it", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300 });
+    const { registrationId } = await t.mutation(api.registrations.submit, entry(tournamentId));
+    await t.mutation(api.registrations.recordOrder, { registrationId: registrationId!, razorpayOrderId: "o1", amount: 30_000 });
+    expect(await outbox(t)).toEqual([]);
+    expect((await razorpayPaid(t, registrationId!)).status).toBe(200);
+    expect(await kinds(t)).toEqual(["registration_received"]);
+  });
+
+  test("choosing to pay offline sends nothing until the organiser marks the fee received", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300, paymentQrUrl: QR });
+    const { registrationId } = await t.mutation(api.registrations.submit, entry(tournamentId));
+    await t.mutation(api.registrations.chooseOfflinePayment, { registrationId: registrationId! });
+    expect(await outbox(t)).toEqual([]);
+    await t.withIdentity(OWNER).mutation(api.registrations.markPaid, { registrationId: registrationId! });
+    expect(await kinds(t)).toEqual(["registration_received"]);
+  });
+
+  test("an entry the organiser approved before it was paid gets the approval message, not a second confirmation", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t, { registrationFee: 300, paymentQrUrl: QR });
+    const { registrationId } = await t.mutation(api.registrations.submit, entry(tournamentId));
+    await t.withIdentity(OWNER).mutation(api.registrations.approve, { registrationId: registrationId! });
+    await t.mutation(api.registrations.submitPaymentProof, { registrationId: registrationId!, proofUrl: PROOF });
+    await t.withIdentity(OWNER).mutation(api.registrations.markPaid, { registrationId: registrationId! });
+    expect(await kinds(t)).toEqual(["registration_approved"]);
+  });
+});
+
 describe("WhatsApp webhook", () => {
   test("GET verifies the subscription only with the right token", async () => {
     const t = convexTest(schema, modules);
