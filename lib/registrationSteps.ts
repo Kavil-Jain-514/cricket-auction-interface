@@ -42,3 +42,19 @@ export function paymentProgress(opts: { fee: number; step?: PayStep }): PaymentP
       return null;
   }
 }
+
+/**
+ * The heading after submitting. Only a free or paid entry is registered: one
+ * still owing the fee (paying in person, or saved on an earlier try) isn't
+ * until the organiser marks it received (convex/registrations.ts).
+ */
+export function doneHeading(step: "paid" | "offline" | "saved", needsPayment: boolean): string {
+  if (step === "offline") return "Almost done: pay in person";
+  if (step === "saved" && needsPayment) return "Your details are saved";
+  return "You're registered";
+}
+
+/** Closing the page on these screens leaves the entry unpaid, so not registered: the browser asks first. */
+export function warnsBeforeLeaving(step: PayStep | undefined): boolean {
+  return step === "choose" || step === "qr";
+}

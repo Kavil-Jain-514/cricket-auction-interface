@@ -1041,7 +1041,8 @@ describe("same person, same device, submitting again (a lost answer)", () => {
     const again = await t.mutation(api.registrations.submit, { tournamentId, ...entry({ deviceId: DEVICE }) });
     expect(again).toEqual({ success: true, alreadyRegistered: true, registrationId: first.registrationId, needsPayment: true, fee: 300 });
     expect(await registrations(t)).toHaveLength(1);
-    expect(await notifications(t)).toHaveLength(1);
+    // Unpaid, so no "registered" message yet, and the retry queues none either.
+    expect(await notifications(t)).toHaveLength(0);
   });
 
   test("approved before paying: coming back still offers the payment step (P3-8)", async () => {
