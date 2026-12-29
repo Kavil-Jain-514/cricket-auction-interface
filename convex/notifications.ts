@@ -10,11 +10,13 @@
 // Outbox (AUDIT 2026-10 P1-14): the sale or registration only inserts a row
 // in its own transaction, so a messaging problem can never touch it.
 // processQueue sends at most BATCH_SIZE a second through a
-// NotificationProvider (Meta Cloud API, or a log-only one for development),
+// NotificationProvider (Vartalaap, or a log-only one for development),
 // retries with backoff up to MAX_ATTEMPTS, and reclaims rows a crashed run
 // left in "sending". One row per event and person (dedupeKey), so nothing is
-// ever sent twice. The signed webhook in http.ts marks rows delivered and
-// records STOP/START replies (whatsappOptOuts). Phone numbers are masked in logs.
+// ever sent twice. Vartalaap sends no delivery receipts here, so a row ends at
+// "sent". Numbers that replied STOP under the earlier Meta setup
+// (whatsappOptOuts) are still never messaged. Phone numbers and the API key
+// are kept out of logs.
 
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -58,7 +60,7 @@ export function toE164(
 export { formatRupees };
 
 const MAX_ATTEMPTS = 5;
-/** Messages per batch, and the gap between batches: 10 a second, far below Meta's per-number throughput. */
+/** Messages per batch, and the gap between batches: 10 a second, far below WhatsApp's per-number throughput. */
 export const NOTIFY_BATCH_SIZE = 10;
 export const NOTIFY_BATCH_INTERVAL_MS = 1000;
 const BATCH_SIZE = NOTIFY_BATCH_SIZE;
@@ -308,42 +310,74 @@ export const recordResult = internalMutation({
 type SendResult = { outcome: "sent" | "skipped" | "error"; detail?: string };
 
 /**
- * Where messages go. The Meta Cloud API in production; a log-only provider
- * (WHATSAPP_PROVIDER=log) for local development, which sends nothing.
+ * Where messages go. Vartalaap (MarketingZilla) in production; a log-only
+ * provider (WHATSAPP_PROVIDER=log) for local development, which sends nothing.
+ * `to` is E.164 digits without the "+".
  */
 export interface NotificationProvider {
-  send(to: string, template: { name: string; params: string[] }): Promise<SendResult>;
+  send(to: string, template: { name: string; params: string[] }, kind: Kind): Promise<SendResult>;
 }
 
-const metaCloudProvider = (phoneNumberId: string, accessToken: string): NotificationProvider => ({
-  async send(to, template) {
-    const graphVersion = process.env.WHATSAPP_GRAPH_VERSION ?? "v21.0";
-    const language = process.env.WHATSAPP_TEMPLATE_LANG ?? "en";
+/** Vartalaap's API campaign send endpoint (one approved template per campaign). */
+export const VARTALAAP_SEND_URL = "https://api.vartalaap.io/api/v2/broadcast/api/send";
+
+/** The "source" Vartalaap issued for each message's API campaign. */
+const VARTALAAP_SOURCE: Record<Kind, string> = {
+  player_sold: "API Broadcast : 532a0fe6-1303-46ae-8a46-62acc416b37e",
+  registration_received: "API Broadcast : 75da8c27-7570-4c8a-979b-444a60be2201",
+  registration_approved: "API Broadcast : d2b4f2af-fb4b-4822-8b76-8771475ed7c4",
+};
+
+/** The id Vartalaap gives an accepted message, when its answer carries one. */
+function vartalaapMessageId(data: Record<string, unknown>): string | undefined {
+  for (const key of ["submitted_message_id", "messageId", "message_id", "id"]) {
+    const value = data[key];
+    if (typeof value === "string" && value) return value;
+  }
+  return undefined;
+}
+
+const vartalaapProvider = (apiKey: string, userName: string): NotificationProvider => ({
+  async send(to, template, kind) {
     try {
-      const res = await fetch(`https://graph.facebook.com/${graphVersion}/${phoneNumberId}/messages`, {
+      const res = await fetch(VARTALAAP_SEND_URL, {
         method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messaging_product: "whatsapp",
-          to,
-          type: "template",
-          template: {
-            name: template.name,
-            language: { code: language },
-            components: [{ type: "body", parameters: template.params.map((text) => ({ type: "text", text })) }],
-          },
+          apiKey,
+          campaignName: template.name,
+          destination: `+${to}`,
+          userName,
+          templateParams: template.params,
+          source: VARTALAAP_SOURCE[kind],
+          media: [],
+          buttons: [],
+          carouselCards: [],
+          location: [],
+          limitedTimeOffer: [],
         }),
         // A hung request would hold the row in "sending" until the 5-minute
         // reclaim; give up and retry instead (AUDIT 2026-11 REL-002).
         signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       });
+      const text = (await res.text()).replaceAll(apiKey, "***").slice(0, 300);
       if (!res.ok) {
-        const text = (await res.text()).slice(0, 300);
-        console.error(`[whatsapp] Meta error ${res.status} for ${maskPhone(to)}: ${text}`);
-        return { outcome: "error", detail: `meta_${res.status}: ${text}` };
+        console.error(`[whatsapp] Vartalaap error ${res.status} for ${maskPhone(to)}: ${text}`);
+        return { outcome: "error", detail: `vartalaap_${res.status}: ${text}` };
       }
-      const data = (await res.json()) as { messages?: Array<{ id?: string }> };
-      return { outcome: "sent", detail: data.messages?.[0]?.id };
+      let data: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (parsed && typeof parsed === "object") data = parsed as Record<string, unknown>;
+      } catch {
+        // Not JSON: a 2xx still means accepted.
+      }
+      // Vartalaap can answer 200 and still refuse the message.
+      if (data.success === false || data.success === "false") {
+        console.error(`[whatsapp] Vartalaap refused ${template.name} for ${maskPhone(to)}: ${text}`);
+        return { outcome: "error", detail: `vartalaap_rejected: ${text}` };
+      }
+      return { outcome: "sent", detail: vartalaapMessageId(data) };
     } catch (err) {
       console.error(`[whatsapp] Network error for ${maskPhone(to)}:`, err);
       return { outcome: "error", detail: `network_error: ${String(err).slice(0, 200)}` };
@@ -362,10 +396,9 @@ const logProvider: NotificationProvider = {
 function providerFromEnv(): NotificationProvider | { skip: string } {
   if (process.env.WHATSAPP_NOTIFICATIONS_ENABLED === "false") return { skip: "notifications_disabled" };
   if (process.env.WHATSAPP_PROVIDER === "log") return logProvider;
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-  if (!phoneNumberId || !accessToken) return { skip: "not_configured" };
-  return metaCloudProvider(phoneNumberId, accessToken);
+  const apiKey = process.env.VARTALAAP_API_KEY;
+  if (!apiKey) return { skip: "not_configured" };
+  return vartalaapProvider(apiKey, process.env.VARTALAAP_USER_NAME || "MarketingZilla");
 }
 
 /**
@@ -393,7 +426,7 @@ async function sendOne(kind: Kind, payload: Payload): Promise<SendResult> {
   if ("skip" in provider) return { outcome: "skipped", detail: provider.skip };
   const e164 = toE164(payload.phoneNumber, defaultCountryCode());
   if (!e164) return { outcome: "skipped", detail: "invalid_phone" };
-  return await provider.send(e164, templateFor(kind, payload));
+  return await provider.send(e164, templateFor(kind, payload), kind);
 }
 
 /**
@@ -421,42 +454,6 @@ export const processQueue = internalAction({
       claimed.length === BATCH_SIZE || !(await ctx.runMutation(internal.notifications.finishRun, { runId })).done;
     if (more) await ctx.scheduler.runAfter(NOTIFY_BATCH_INTERVAL_MS, internal.notifications.processQueue, { runId });
     return { processed: claimed.length };
-  },
-});
-
-/**
- * Delivery receipts from the webhook. "delivered" and "read" mark the row
- * delivered; a late "failed" (Meta accepted, then couldn't deliver) marks it
- * failed so the organiser can resend. Never moves a row backwards.
- */
-export const applyStatuses = internalMutation({
-  args: { statuses: v.array(v.object({ id: v.string(), status: v.string(), error: v.optional(v.string()) })) },
-  handler: async (ctx, args) => {
-    for (const s of args.statuses) {
-      const row = await ctx.db
-        .query("notifications")
-        .withIndex("by_messageId", (q) => q.eq("messageId", s.id))
-        .first();
-      if (!row) continue;
-      if ((s.status === "delivered" || s.status === "read") && row.status === "sent") {
-        await ctx.db.patch(row._id, { status: "delivered", deliveredAt: Date.now() });
-      } else if (s.status === "failed" && (row.status === "sent" || row.status === "delivered")) {
-        await ctx.db.patch(row._id, { status: "failed", lastError: `meta_status: ${s.error ?? "failed"}`.slice(0, 300) });
-      }
-    }
-  },
-});
-
-/** A STOP (opt out) or START (opt back in) reply from a number we message. */
-export const setOptOut = internalMutation({
-  args: { phone: v.string(), optedOut: v.boolean() },
-  handler: async (ctx, args) => {
-    const existing = await ctx.db
-      .query("whatsappOptOuts")
-      .withIndex("by_phone", (q) => q.eq("phone", args.phone))
-      .first();
-    if (args.optedOut && !existing) await ctx.db.insert("whatsappOptOuts", { phone: args.phone, at: Date.now() });
-    if (!args.optedOut && existing) await ctx.db.delete(existing._id);
   },
 });
 
