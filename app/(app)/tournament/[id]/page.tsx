@@ -678,6 +678,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
             description: tournament.description,
             logoUrl: tournament.logoUrl,
             slug: tournament.slug,
+            auctionAt: tournament.auctionAt,
             sponsors: tournament.sponsors,
             settings: tournament.settings,
             status: tournament.status,

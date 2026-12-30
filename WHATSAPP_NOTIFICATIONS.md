@@ -70,14 +70,74 @@ order (`templateFor` in `convex/notifications.ts`).
 
 | Campaign | `{{1}}` | `{{2}}` | `{{3}}` | `{{4}}` | `{{5}}` | `{{6}}` |
 | -------- | ------- | ------- | ------- | ------- | ------- | ------- |
-| `registration_received` | Player name | Tournament name | | | | |
-| `registration_approved` | Player name | Tournament name | | | | |
-| `player_sold` | Player name | Tournament name | Team name | Owner name | Captain name (or "—") | Sold price (`₹1,50,000`) |
+| `registration_received` | Tournament name | Player name | | | | |
+| `registration_approved` | Tournament name | Player name | Auction time (`Sun 10 Jan 2027, 7:00 PM IST`, or `To be announced`) | Live auction link | | |
+| `player_sold` | Player name | Team name | Owner name | Captain name (or "—") | Sold price without ₹ (`1,50,000`) | Live auction link |
 
-If a campaign is recreated in Vartalaap with a new `source`, update
+The live auction link is `APP_URL/auction/<link name>` (the tournament id when
+it has no link name). It opens the auction once a room exists, and a waiting
+page before that. The auction time is set by the owner in Tournament settings →
+"Auction date & time (India time)" (`tournaments:setAuctionTime`); it is taken
+when the message is queued.
+
+### Template texts
+
+Enter these in Vartalaap as Utility templates, with the footer in the
+template's **Footer** field. Keep the promotion out ("Planning your own
+tournament?"): it would make Meta class the template as Marketing, which costs
+more, is rate-limited per person, and goes beyond what players agreed to.
+
+`registration_received`
+
+```
+🏏 *Bid11Pro | {{1}}*
+
+Hi {{2}}, thanks for registering!
+The organiser will review your entry. We'll message you here once you're approved.
+
+Auction on Bid11Pro: bid11pro.kaviljain.com
+```
+
+`registration_approved`
+
+```
+✅ *Bid11Pro | {{1}}*
+
+Good news, {{2}}! You're approved and in the player pool.
+
+📅 Auction: {{3}}
+📺 Watch live: {{4}}
+
+We'll message you here when a team picks you.
+```
+
+`player_sold`
+
+```
+🎉 *SOLD! Congratulations {{1}}*
+
+🏏 Team: {{2}}
+👤 Owner: {{3}}
+🧢 Captain: {{4}}
+💰 Sold price: ₹{{5}}
+
+See all squads and share yours: {{6}}
+```
+
+Footer for all three: `Marketing partner: MarketingZilla`.
+
+Each template is its own Vartalaap campaign with its own `source`
+("API Broadcast : …"). Set a new campaign's source in
+`VARTALAAP_SOURCE_REGISTERED`, `VARTALAAP_SOURCE_APPROVED` or
+`VARTALAAP_SOURCE_SOLD`; without them the app uses the sources in
 `VARTALAAP_SOURCE`. To send under a different campaign name, set
 `WHATSAPP_TEMPLATE_REGISTERED`, `WHATSAPP_TEMPLATE_APPROVED` or
 `WHATSAPP_TEMPLATE_NAME` (player_sold).
+
+**Switch over in one go.** The parameters must match the approved template
+exactly, so set the new campaign names and sources on a deployment at the
+moment this code reaches it: the old templates take different parameters and
+Vartalaap would refuse the send.
 
 ## Convex environment variables
 
@@ -92,7 +152,9 @@ needed.
 | `WHATSAPP_DEFAULT_COUNTRY_CODE` | no | Default `91`, for bare 10-digit numbers |
 | `WHATSAPP_NOTIFICATIONS_ENABLED` | no | `false` stops every send |
 | `WHATSAPP_PROVIDER` | no | `log` (development): log instead of sending |
+| `VARTALAAP_SOURCE_REGISTERED` / `_APPROVED` / `_SOLD` | no | The campaign's `source` (above) |
 | `WHATSAPP_TEMPLATE_*` | no | Campaign name overrides (above) |
+| `APP_URL` | no | Site used in links; default `https://bid11pro.kaviljain.com` |
 
 The Meta settings are no longer read and can be removed: `WHATSAPP_PHONE_NUMBER_ID`,
 `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`,

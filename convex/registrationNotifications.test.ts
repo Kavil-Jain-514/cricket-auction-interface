@@ -62,7 +62,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  for (const key of ["VARTALAAP_API_KEY", "VARTALAAP_USER_NAME", "WHATSAPP_PROVIDER", "WHATSAPP_NOTIFICATIONS_ENABLED"]) {
+  for (const key of ["VARTALAAP_API_KEY", "VARTALAAP_USER_NAME", "VARTALAAP_SOURCE_REGISTERED", "APP_URL", "WHATSAPP_PROVIDER", "WHATSAPP_NOTIFICATIONS_ENABLED"]) {
     delete process.env[key];
   }
 });
@@ -89,7 +89,7 @@ describe("registration messages", () => {
       campaignName: "registration_received",
       destination: "+919876543210",
       userName: "MarketingZilla",
-      templateParams: ["Ravi Kumar", "Msg Cup"],
+      templateParams: ["Msg Cup", "Ravi Kumar"],
       source: "API Broadcast : 75da8c27-7570-4c8a-979b-444a60be2201",
       media: [],
       buttons: [],
@@ -97,6 +97,55 @@ describe("registration messages", () => {
       location: [],
       limitedTimeOffer: [],
     });
+  });
+
+  test("approval sends tournament, name, auction time and the watch-live link", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    // 13:30 UTC is 7:00 PM in India.
+    await t.run((ctx) => ctx.db.patch(tournamentId, { slug: "msg-cup", auctionAt: Date.UTC(2027, 0, 10, 13, 30) }));
+    const fetchMock = vi.fn(async () => accepted("v.a1"));
+    vi.stubGlobal("fetch", fetchMock);
+    const { registrationId } = await t.mutation(api.registrations.submit, entry(tournamentId));
+    await t.withIdentity(OWNER).mutation(api.registrations.approve, { registrationId: registrationId! });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string));
+    expect(bodies.find((b) => b.campaignName === "registration_approved")?.templateParams).toEqual([
+      "Msg Cup",
+      "Ravi Kumar",
+      "Sun 10 Jan 2027, 7:00 PM IST",
+      "https://bid11pro.kaviljain.com/auction/msg-cup",
+    ]);
+  });
+
+  test("no auction time yet: 'To be announced'; no link name: the id link; APP_URL sets the site", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    process.env.APP_URL = "https://staging.example.com/";
+    const fetchMock = vi.fn(async () => accepted("v.a2"));
+    vi.stubGlobal("fetch", fetchMock);
+    const { registrationId } = await t.mutation(api.registrations.submit, entry(tournamentId));
+    await t.withIdentity(OWNER).mutation(api.registrations.approve, { registrationId: registrationId! });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string));
+    expect(bodies.find((b) => b.campaignName === "registration_approved")?.templateParams.slice(2)).toEqual([
+      "To be announced",
+      `https://staging.example.com/auction/${tournamentId}`,
+    ]);
+  });
+
+  test("VARTALAAP_SOURCE_* overrides a campaign's source", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    process.env.VARTALAAP_SOURCE_REGISTERED = "API Broadcast : new-registered";
+    const fetchMock = vi.fn(async () => accepted("v.s"));
+    vi.stubGlobal("fetch", fetchMock);
+    await t.mutation(api.registrations.submit, entry(tournamentId));
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body.source).toBe("API Broadcast : new-registered");
   });
 
   test("approval goes to the registration_approved campaign; VARTALAAP_USER_NAME overrides the account name", async () => {
@@ -112,7 +161,6 @@ describe("registration messages", () => {
     const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string));
     expect(bodies.find((b) => b.campaignName === "registration_approved")).toMatchObject({
       userName: "OtherAccount",
-      templateParams: ["Ravi Kumar", "Msg Cup"],
       source: "API Broadcast : d2b4f2af-fb4b-4822-8b76-8771475ed7c4",
     });
   });

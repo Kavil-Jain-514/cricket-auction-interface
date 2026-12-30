@@ -140,6 +140,10 @@ export default defineSchema({
     // /tournament/<slug> (convex/tournamentLinks.ts). Set on create; absent
     // on tournaments from before link names until backfillLinkNames runs.
     slug: v.optional(v.string()),
+    // When the auction starts (ms since epoch), set by the owner with
+    // tournaments:setAuctionTime. Shown in the "registration approved"
+    // WhatsApp message; absent means "To be announced".
+    auctionAt: v.optional(v.number()),
     // Denormalized player-status counts, maintained on the write side by
     // syncTournamentAuctionCounts (convex/auctionCounts.ts) so the hot
     // getAuctionRoster fan-out doesn't have to scan the players table.
@@ -407,8 +411,19 @@ export default defineSchema({
         ownerName: v.string(),
         captainName: v.optional(v.string()),
         soldPrice: v.number(),
+        // The tournament's live auction page ("See all squads"). Absent on
+        // rows queued before the link was part of the message.
+        link: v.optional(v.string()),
       }),
-      v.object({ playerName: v.string(), phoneNumber: v.string(), tournamentName: v.string() }),
+      v.object({
+        playerName: v.string(),
+        phoneNumber: v.string(),
+        tournamentName: v.string(),
+        // For "registration_approved": when the auction starts and where to
+        // watch it live, as they were when the message was queued.
+        auctionAt: v.optional(v.number()),
+        link: v.optional(v.string()),
+      }),
     ),
     status: v.union(
       v.literal("queued"),

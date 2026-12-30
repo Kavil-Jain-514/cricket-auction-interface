@@ -31,6 +31,8 @@ import {
 } from "./_generated/server";
 import { logAdminAction, OWNER_ONLY, requireAdmin, REVIEW_REGISTRATIONS, requireTournamentRole } from "./auth";
 import { formatRupees } from "./bidRules";
+import { appUrl } from "./emails";
+import { formatAuctionTime } from "../lib/indiaTime";
 
 /**
  * A raw phone number as E.164 digits (no leading "+"), for WhatsApp. Not
@@ -80,6 +82,7 @@ const LEASE_NAME = "whatsapp";
 type Kind = Doc<"notifications">["kind"];
 type Payload = Doc<"notifications">["payload"];
 type SoldPayload = Extract<Payload, { soldPrice: number }>;
+type RegistrationPayload = Exclude<Payload, SoldPayload>;
 
 const defaultCountryCode = () => process.env.WHATSAPP_DEFAULT_COUNTRY_CODE ?? "91";
 
@@ -217,6 +220,7 @@ export async function enqueueSoldNotification(
       ownerName: team.ownerName,
       captainName: team.captainName,
       soldPrice: args.soldPrice,
+      link: auctionLink(tournament),
     },
   });
 }
@@ -239,8 +243,18 @@ export async function enqueueRegistrationNotification(
     tournamentId: tournament._id,
     registrationId: registration._id,
     playerId: args.playerId,
-    payload: { playerName: registration.name, phoneNumber: registration.phoneNumber, tournamentName: tournament.name },
+    payload: {
+      playerName: registration.name,
+      phoneNumber: registration.phoneNumber,
+      tournamentName: tournament.name,
+      ...(kind === "registration_approved" ? { auctionAt: tournament.auctionAt, link: auctionLink(tournament) } : {}),
+    },
   });
+}
+
+/** The tournament's live auction page, by its link name when it has one. */
+export function auctionLink(tournament: Doc<"tournaments">): string {
+  return `${appUrl()}/auction/${tournament.slug ?? tournament._id}`;
 }
 
 /**
@@ -321,12 +335,21 @@ export interface NotificationProvider {
 /** Vartalaap's API campaign send endpoint (one approved template per campaign). */
 export const VARTALAAP_SEND_URL = "https://api.vartalaap.io/api/v2/broadcast/api/send";
 
-/** The "source" Vartalaap issued for each message's API campaign. */
-const VARTALAAP_SOURCE: Record<Kind, string> = {
-  player_sold: "API Broadcast : 532a0fe6-1303-46ae-8a46-62acc416b37e",
-  registration_received: "API Broadcast : 75da8c27-7570-4c8a-979b-444a60be2201",
-  registration_approved: "API Broadcast : d2b4f2af-fb4b-4822-8b76-8771475ed7c4",
+/**
+ * The "source" Vartalaap issued for each message's API campaign. A new
+ * campaign gets a new source: set it in VARTALAAP_SOURCE_SOLD /
+ * _REGISTERED / _APPROVED instead of changing the code.
+ */
+const VARTALAAP_SOURCE: Record<Kind, { env: string; fallback: string }> = {
+  player_sold: { env: "VARTALAAP_SOURCE_SOLD", fallback: "API Broadcast : 532a0fe6-1303-46ae-8a46-62acc416b37e" },
+  registration_received: { env: "VARTALAAP_SOURCE_REGISTERED", fallback: "API Broadcast : 75da8c27-7570-4c8a-979b-444a60be2201" },
+  registration_approved: { env: "VARTALAAP_SOURCE_APPROVED", fallback: "API Broadcast : d2b4f2af-fb4b-4822-8b76-8771475ed7c4" },
 };
+
+function vartalaapSource(kind: Kind): string {
+  const { env, fallback } = VARTALAAP_SOURCE[kind];
+  return process.env[env]?.trim() || fallback;
+}
 
 /** The id Vartalaap gives an accepted message, when its answer carries one. */
 function vartalaapMessageId(data: Record<string, unknown>): string | undefined {
@@ -349,7 +372,7 @@ const vartalaapProvider = (apiKey: string, userName: string): NotificationProvid
           destination: `+${to}`,
           userName,
           templateParams: template.params,
-          source: VARTALAAP_SOURCE[kind],
+          source: vartalaapSource(kind),
           media: [],
           buttons: [],
           carouselCards: [],
@@ -410,14 +433,28 @@ export function templateFor(kind: Kind, payload: Payload): { name: string; param
     const p = payload as SoldPayload;
     return {
       name: process.env.WHATSAPP_TEMPLATE_NAME ?? "player_sold",
-      params: [p.playerName, p.tournamentName, p.teamName, p.ownerName, p.captainName?.trim() || "—", formatRupees(p.soldPrice)],
+      // The template writes "₹{{5}}", so the price goes without the sign.
+      params: [
+        p.playerName,
+        p.teamName,
+        p.ownerName,
+        p.captainName?.trim() || "—",
+        formatRupees(p.soldPrice).replace(/^₹/, ""),
+        p.link ?? appUrl(),
+      ],
     };
   }
-  const name =
-    kind === "registration_received"
-      ? (process.env.WHATSAPP_TEMPLATE_REGISTERED ?? "registration_received")
-      : (process.env.WHATSAPP_TEMPLATE_APPROVED ?? "registration_approved");
-  return { name, params: [payload.playerName, payload.tournamentName] };
+  if (kind === "registration_received") {
+    return {
+      name: process.env.WHATSAPP_TEMPLATE_REGISTERED ?? "registration_received",
+      params: [payload.tournamentName, payload.playerName],
+    };
+  }
+  const p = payload as RegistrationPayload;
+  return {
+    name: process.env.WHATSAPP_TEMPLATE_APPROVED ?? "registration_approved",
+    params: [p.tournamentName, p.playerName, formatAuctionTime(p.auctionAt), p.link ?? appUrl()],
+  };
 }
 
 /** Send one outbox row. Never throws. */

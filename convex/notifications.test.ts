@@ -106,8 +106,10 @@ describe("WhatsApp outbox", () => {
       source: "API Broadcast : 532a0fe6-1303-46ae-8a46-62acc416b37e",
     });
     expect(body.destination).toMatch(/^\+\d+$/);
+    // name, team, owner, captain, price (the template writes the ₹), squads link
     expect(body.templateParams).toHaveLength(6);
-    expect(body.templateParams[5]).toBe("₹1,00,000");
+    expect(body.templateParams[4]).toBe("1,00,000");
+    expect(body.templateParams[5]).toMatch(/^https:\/\/bid11pro\.kaviljain\.com\/auction\/[a-z0-9-]+$/);
   });
 
   test("selling the same player to the same team again (e.g. after a restart) does not message twice", async () => {
