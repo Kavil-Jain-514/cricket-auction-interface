@@ -917,6 +917,37 @@ export const setRegistrationFee = mutation({
 });
 
 /**
+ * Set or clear when the auction starts (ms since epoch). The "registration
+ * approved" WhatsApp message tells players this time; null clears it.
+ */
+export const setAuctionTime = mutation({
+  args: { tournamentId: v.id("tournaments"), auctionAt: v.union(v.number(), v.null()) },
+  handler: async (ctx, args) => {
+    const tournament = await ctx.db.get(args.tournamentId);
+    if (!tournament) throw new ConvexError("Tournament not found");
+    const owner = await requireTournamentRole(ctx, args.tournamentId, OWNER_ONLY);
+    if (tournament.status === "completed") throw new ConvexError("This tournament is completed, so its auction time can't change.");
+    if (args.auctionAt !== null && (!Number.isSafeInteger(args.auctionAt) || args.auctionAt < 0)) {
+      throw new ConvexError("Choose a valid auction date and time.");
+    }
+    const previous = tournament.auctionAt ?? null;
+    if (previous === args.auctionAt) return { success: true };
+    await ctx.db.patch(args.tournamentId, { auctionAt: args.auctionAt ?? undefined, updatedAt: Date.now() });
+    await logAdminAction(ctx, {
+      userId: owner._id,
+      userEmail: owner.email,
+      action: "set_auction_time",
+      targetType: "tournament",
+      targetId: args.tournamentId,
+      previousData: { auctionAt: previous },
+      newData: { auctionAt: args.auctionAt },
+      tournamentId: args.tournamentId,
+    });
+    return { success: true };
+  },
+});
+
+/**
  * Allow one registration per device (browser) on the public form, or not.
  * Owners only, like the fee. Not locked while live. Off by default, so
  * captains and parents can still register several players from one phone.
