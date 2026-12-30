@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { ImgWithFallback } from '@/components/ui/img-with-fallback';
 import { TeamRequestForm } from '@/components/teams/TeamRequestForm';
 import { getErrorMessage } from '@/lib/utils';
+import { useLinkSegment } from '@/hooks/useLinkSegment';
 
 const INTENT_LABEL = { organiser: 'an organiser', visitor: 'a viewer', team_owner: 'a team owner' } as const;
 
@@ -23,6 +24,8 @@ const INTENT_LABEL = { organiser: 'an organiser', visitor: 'a viewer', team_owne
 export default function JoinTeamPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const tournamentId = id as Id<"tournaments">;
+  // The link name in the address bar (or the id), for this page's links.
+  const linkName = useLinkSegment('tournament', tournamentId);
   const info = useQuery(api.tournaments.getJoinTeamInfo, { tournamentId });
   const me = useQuery(api.auth.me, {});
   const staffRole = useQuery(api.tournaments.myRole, me ? { tournamentId } : 'skip');
@@ -82,7 +85,7 @@ export default function JoinTeamPage({ params }: { params: Promise<{ id: string 
       <div className="space-y-4">
         <p className="text-slate-300">You help run this tournament, so you don&apos;t register a team here. Send this page&apos;s link to team owners instead.</p>
         <Button asChild className="min-h-11 w-full">
-          <Link href={`/tournament/${tournamentId}/teams`}>Go to Teams</Link>
+          <Link href={`/tournament/${linkName}/teams`}>Go to Teams</Link>
         </Button>
       </div>,
     );
@@ -125,7 +128,7 @@ export default function JoinTeamPage({ params }: { params: Promise<{ id: string 
           {approved ? "Your team is in. You'll bid from your phone when the auction starts." : "We'll show it here as soon as the organiser verifies your team."}
         </p>
         <Button asChild className="min-h-11 w-full">
-          <Link href={`/tournament/${tournamentId}`}>Open the tournament</Link>
+          <Link href={`/tournament/${linkName}`}>Open the tournament</Link>
         </Button>
       </div>,
     );

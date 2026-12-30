@@ -19,6 +19,7 @@ import { formatCurrency, getErrorMessage, getRoleDisplay } from '@/lib/utils';
 import { ImgWithFallback } from '@/components/ui/img-with-fallback';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useTournamentRole } from '@/hooks/useTournamentRole';
+import { useLinkSegment } from '@/hooks/useLinkSegment';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -83,6 +84,9 @@ function optimisticPlaceBid(store: OptimisticLocalStore, args: FunctionArgs<type
 export default function AuctionPage({ params }: AuctionPageProps) {
   const { roomId } = use(params);
   const auctionRoomId = roomId as Id<"auctionRooms">;
+  // The address bar's /auction/<segment>: the tournament's link name, or the
+  // room id for a tournament without one. Links on this page are built from it.
+  const auctionSegment = useLinkSegment('auction', roomId);
 
   // Signed-out visitors are plain viewers.
   const { isSignedIn } = useUserRole();
@@ -808,6 +812,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
         onManagePlayers={isConsole ? () => setShowPlayerManager(true) : undefined}
         tournamentName={auctionData.tournament?.name || 'Tournament'}
         tournamentId={auctionData.tournament?._id || ''}
+        linkName={auctionSegment !== roomId ? auctionSegment : undefined}
         tournamentLogoUrl={auctionData.tournament?.logoUrl}
         soldPlayers={soldPlayers?.map(p => ({
           _id: p._id,
@@ -1151,7 +1156,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
                 </Button>
 
                 {/* OBS / vMix overlay URLs */}
-                <BroadcastMenu auctionRoomId={auctionRoomId} />
+                <BroadcastMenu auctionLink={auctionSegment} />
 
                 {/* Rare, destructive actions that need a reason */}
                 <ConsoleMoreMenu
@@ -1179,7 +1184,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
 
                 {/* View Teams */}
                 <Button
-                  onClick={() => window.open(`/tournament/${auctionData.tournament?._id}/teams`, '_blank')}
+                  onClick={() => window.open(`/tournament/${auctionSegment !== roomId ? auctionSegment : auctionData.tournament?._id}/teams`, '_blank')}
                   variant="outline"
                   size="lg"
                   className="h-10 sm:h-11 px-2.5 sm:px-4 text-sm touch-target border-slate-600 hover:bg-slate-800"
@@ -1228,7 +1233,7 @@ export default function AuctionPage({ params }: AuctionPageProps) {
                 {/* Organisers on a public link can sign in to get admin controls */}
                 {!isRoleLoading && !isSignedIn && (
                   <Link
-                    href={`/sign-in?redirect_url=${encodeURIComponent(`/auction/${roomId}`)}`}
+                    href={`/sign-in?redirect_url=${encodeURIComponent(`/auction/${auctionSegment}`)}`}
                     className="flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-white transition-colors"
                   >
                     <LogIn className="w-3.5 h-3.5" />

@@ -36,11 +36,14 @@ const PDF_IMAGE_CONCURRENCY = 6;
 const PDF_SPONSOR_LAYOUT = { tileW: 34, tileH: 20, gap: 4 };
 
 import { useTournamentRole } from '@/hooks/useTournamentRole';
+import { useLinkSegment } from '@/hooks/useLinkSegment';
 
 
 export default function PlayersPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const tournamentId = id as Id<"tournaments">;
+  // The link name in the address bar (or the id), for this page's links.
+  const linkName = useLinkSegment('tournament', tournamentId);
   const [showImport, setShowImport] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [showMerge, setShowMerge] = useState(false);
@@ -506,7 +509,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 safe-bottom">
         {/* Header */}
         <div className="mb-6 sm:mb-8">
-          <Link href={`/tournament/${tournamentId}`} className="inline-flex items-center gap-2 text-slate-400 hover:text-white transition mb-4 py-2 touch-target">
+          <Link href={`/tournament/${linkName}`} className="inline-flex items-center gap-2 text-slate-400 hover:text-white transition mb-4 py-2 touch-target">
             <ArrowLeft className="w-5 h-5" />
             <span>Back to Tournament</span>
           </Link>

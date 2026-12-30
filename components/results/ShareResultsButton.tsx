@@ -5,7 +5,8 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 
 interface ShareResultsButtonProps {
-  tournamentId: string;
+  /** The tournament's link name, or its id when it has none. */
+  linkName: string;
   tournamentName: string;
   className?: string;
 }
@@ -14,9 +15,9 @@ interface ShareResultsButtonProps {
  * Shares the public /results page: the phone's share sheet (WhatsApp is one
  * tap) where available, else copies the link.
  */
-export function ShareResultsButton({ tournamentId, tournamentName, className }: ShareResultsButtonProps) {
+export function ShareResultsButton({ linkName, tournamentName, className }: ShareResultsButtonProps) {
   const handleShare = async () => {
-    const url = `${window.location.origin}/results/${tournamentId}`;
+    const url = `${window.location.origin}/results/${linkName}`;
     if (navigator.share) {
       try {
         await navigator.share({ title: `${tournamentName} — auction results`, url });

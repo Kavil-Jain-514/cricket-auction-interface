@@ -1,5 +1,7 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
+import { routeTournamentLink } from "@/lib/tournamentLinkRouting";
+import { resolveTournamentLink } from "@/lib/tournamentLinkResolver";
 
 // Routes that require authentication.
 // /auction/<roomId> is deliberately public so projectors and phones can watch
@@ -54,6 +56,15 @@ const isMarketingRoute = createRouteMatcher([
 const clerk = clerkMiddleware(async (auth, req) => {
   if (isProtectedRoute(req) && !isPublicRoute(req)) {
     await auth.protect();
+  }
+  // Readable tournament links (/register/<name>, /auction/<name>, …): show the
+  // page for the id behind the name, or forward an id or old name to the
+  // current one (lib/tournamentLinkRouting.ts).
+  const route = await routeTournamentLink(req.nextUrl.pathname, resolveTournamentLink);
+  if (route) {
+    const url = req.nextUrl.clone();
+    url.pathname = route.pathname;
+    return route.type === "redirect" ? NextResponse.redirect(url, 307) : NextResponse.rewrite(url);
   }
 });
 

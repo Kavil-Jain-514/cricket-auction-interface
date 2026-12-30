@@ -136,6 +136,10 @@ export default defineSchema({
     isActive: v.optional(v.boolean()),
     startDate: v.optional(v.number()),
     endDate: v.optional(v.number()),
+    // Readable link name: /register/<slug>, /auction/<slug>, /results/<slug>,
+    // /tournament/<slug> (convex/tournamentLinks.ts). Set on create; absent
+    // on tournaments from before link names until backfillLinkNames runs.
+    slug: v.optional(v.string()),
     // Denormalized player-status counts, maintained on the write side by
     // syncTournamentAuctionCounts (convex/auctionCounts.ts) so the hot
     // getAuctionRoster fan-out doesn't have to scan the players table.
@@ -475,6 +479,17 @@ export default defineSchema({
   })
     .index("by_dedupe", ["dedupeKey"])
     .index("by_status_next", ["status", "nextAttemptAt"])
+    .index("by_tournament", ["tournamentId"]),
+
+  // Every link name a tournament has had, current and earlier, so old links
+  // keep working (convex/tournamentLinks.ts). One row per slug; a slug is
+  // never reused by another tournament until its own is deleted.
+  tournamentSlugs: defineTable({
+    slug: v.string(),
+    tournamentId: v.id("tournaments"),
+    createdAt: v.number(),
+  })
+    .index("by_slug", ["slug"])
     .index("by_tournament", ["tournamentId"]),
 
   // Numbers that replied STOP to our WhatsApp messages under the earlier Meta
