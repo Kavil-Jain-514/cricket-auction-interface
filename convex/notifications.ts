@@ -413,18 +413,16 @@ export const VARTALAAP_SEND_URL = "https://api.vartalaap.io/api/v2/broadcast/api
  * campaign gets a new source: set it in VARTALAAP_SOURCE_SOLD /
  * _REGISTERED / _APPROVED instead of changing the code.
  */
-const VARTALAAP_SOURCE: Record<Kind, { env: string; fallback?: string }> = {
-  player_sold: { env: "VARTALAAP_SOURCE_SOLD", fallback: "API Broadcast : 532a0fe6-1303-46ae-8a46-62acc416b37e" },
-  registration_received: { env: "VARTALAAP_SOURCE_REGISTERED", fallback: "API Broadcast : 75da8c27-7570-4c8a-979b-444a60be2201" },
-  registration_approved: { env: "VARTALAAP_SOURCE_APPROVED", fallback: "API Broadcast : d2b4f2af-fb4b-4822-8b76-8771475ed7c4" },
-  // No campaign yet: set VARTALAAP_SOURCE_REMINDER once it is approved.
-  auction_reminder: { env: "VARTALAAP_SOURCE_REMINDER" },
+const VARTALAAP_SOURCE: Record<Kind, { env: string; fallback: string }> = {
+  player_sold: { env: "VARTALAAP_SOURCE_SOLD", fallback: "API Broadcast : 8c6b8113-ab08-4325-8278-21fc4e05ebb5" },
+  registration_received: { env: "VARTALAAP_SOURCE_REGISTERED", fallback: "API Broadcast : 33631cf8-ece4-448e-b17f-8856a473415c" },
+  registration_approved: { env: "VARTALAAP_SOURCE_APPROVED", fallback: "API Broadcast : bf0b3528-8a36-4e1d-b47a-1f83479f05df" },
+  auction_reminder: { env: "VARTALAAP_SOURCE_REMINDER", fallback: "API Broadcast : 2fae60e8-a7f7-4a8d-a2dd-6a52f80f19b3" },
 };
 
-function vartalaapSource(kind: Kind): { source: string } | { missing: string } {
+function vartalaapSource(kind: Kind): string {
   const { env, fallback } = VARTALAAP_SOURCE[kind];
-  const source = process.env[env]?.trim() || fallback;
-  return source ? { source } : { missing: env };
+  return process.env[env]?.trim() || fallback;
 }
 
 /** The id Vartalaap gives an accepted message, when its answer carries one. */
@@ -438,8 +436,6 @@ function vartalaapMessageId(data: Record<string, unknown>): string | undefined {
 
 const vartalaapProvider = (apiKey: string, userName: string): NotificationProvider => ({
   async send(to, template, kind) {
-    const campaign = vartalaapSource(kind);
-    if ("missing" in campaign) return { outcome: "error", detail: `${campaign.missing} is not set` };
     try {
       const res = await fetch(VARTALAAP_SEND_URL, {
         method: "POST",
@@ -450,7 +446,7 @@ const vartalaapProvider = (apiKey: string, userName: string): NotificationProvid
           destination: `+${to}`,
           userName,
           templateParams: template.params,
-          source: campaign.source,
+          source: vartalaapSource(kind),
           media: [],
           buttons: [],
           carouselCards: [],
@@ -510,7 +506,7 @@ export function templateFor(kind: Kind, payload: Payload): { name: string; param
   if (kind === "player_sold") {
     const p = payload as SoldPayload;
     return {
-      name: process.env.WHATSAPP_TEMPLATE_NAME ?? "player_sold",
+      name: process.env.WHATSAPP_TEMPLATE_NAME ?? "player_sold_v2",
       // The template writes "₹{{5}}", so the price goes without the sign.
       params: [
         p.playerName,
@@ -531,13 +527,13 @@ export function templateFor(kind: Kind, payload: Payload): { name: string; param
   }
   if (kind === "registration_received") {
     return {
-      name: process.env.WHATSAPP_TEMPLATE_REGISTERED ?? "registration_received",
+      name: process.env.WHATSAPP_TEMPLATE_REGISTERED ?? "registration_received_v2",
       params: [payload.tournamentName, payload.playerName],
     };
   }
   const p = payload as RegistrationPayload;
   return {
-    name: process.env.WHATSAPP_TEMPLATE_APPROVED ?? "registration_approved",
+    name: process.env.WHATSAPP_TEMPLATE_APPROVED ?? "registration_approved_v2",
     params: [p.tournamentName, p.playerName, formatAuctionTime(p.auctionAt), p.link ?? appUrl()],
   };
 }

@@ -16,7 +16,7 @@ const REGISTRAR = { email: "reg@test.com", subject: "reg|1" };
 const HOUR = 60 * 60 * 1000;
 const NOW = Date.UTC(2027, 0, 10, 4, 30); // 10:00 AM in India
 const AT = Date.UTC(2027, 0, 10, 13, 30); // 7:00 PM in India, the same day
-const SOURCE = "API Broadcast : reminder-source";
+const SOURCE = "API Broadcast : 2fae60e8-a7f7-4a8d-a2dd-6a52f80f19b3";
 
 type T = ReturnType<typeof convexTest>;
 
@@ -74,12 +74,11 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   process.env.VARTALAAP_API_KEY = "test-key";
-  process.env.VARTALAAP_SOURCE_REMINDER = SOURCE;
 });
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  for (const key of ["VARTALAAP_API_KEY", "VARTALAAP_SOURCE_REMINDER"]) delete process.env[key];
+  for (const key of ["VARTALAAP_API_KEY", "VARTALAAP_SOURCE_REMINDER", "WHATSAPP_TEMPLATE_REMINDER"]) delete process.env[key];
 });
 
 describe("auction-day reminder", () => {
@@ -173,19 +172,18 @@ describe("auction-day reminder", () => {
     expect((await outbox(t)).filter((r) => r.kind === "auction_reminder")).toEqual([]);
   });
 
-  test("without VARTALAAP_SOURCE_REMINDER the send fails with a clear reason", async () => {
+  test("VARTALAAP_SOURCE_REMINDER and WHATSAPP_TEMPLATE_REMINDER override the campaign", async () => {
     const t = convexTest(schema, modules);
     const fx = await setup(t);
-    delete process.env.VARTALAAP_SOURCE_REMINDER;
+    process.env.VARTALAAP_SOURCE_REMINDER = "API Broadcast : other";
+    process.env.WHATSAPP_TEMPLATE_REMINDER = "auction_reminder_v3";
     await t.run((ctx) => ctx.db.patch(fx.tournamentId, { auctionAt: AT }));
     const fetchMock = vi.fn(async () => accepted("v.r"));
     vi.stubGlobal("fetch", fetchMock);
     await t.mutation(internal.notifications.sendAuctionReminders, { tournamentId: fx.tournamentId, auctionAt: AT });
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-    const rows = (await outbox(t)).filter((r) => r.kind === "auction_reminder");
-    expect(rows.length).toBeGreaterThan(0);
-    expect(rows.every((r) => r.status === "failed" && /VARTALAAP_SOURCE_REMINDER/.test(r.lastError ?? ""))).toBe(true);
-    expect(fetchMock).not.toHaveBeenCalled();
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body).toMatchObject({ campaignName: "auction_reminder_v3", source: "API Broadcast : other" });
   });
 
   test("only owners switch it", async () => {

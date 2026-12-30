@@ -1,13 +1,14 @@
 # WhatsApp Notifications
 
-Players get three WhatsApp messages, sent through **Vartalaap** (account
+Players get four WhatsApp messages, sent through **Vartalaap** (account
 `MarketingZilla`), which sends approved WhatsApp templates on Meta's platform:
 
 | When | Vartalaap campaign | Who |
 | ---- | ------------------ | --- |
-| They register (a fee-paying entry: once the fee is covered) | `registration_received` | registrants who ticked the WhatsApp box |
-| The organiser approves their registration | `registration_approved` | same |
-| They are sold in the live auction (`finalizePlayerSale`) | `player_sold` | players with a phone who didn't decline |
+| They register (a fee-paying entry: once the fee is covered) | `registration_received_v2` | registrants who ticked the WhatsApp box |
+| The organiser approves their registration | `registration_approved_v2` | same |
+| 3 hours before the auction starts | `auction_reminder` | players still in the pool with a phone who didn't decline |
+| They are sold in the live auction (`finalizePlayerSale`) | `player_sold_v2` | players with a phone who didn't decline |
 
 ## How it works
 
@@ -22,11 +23,11 @@ Players get three WhatsApp messages, sent through **Vartalaap** (account
    ```json
    {
      "apiKey": "<VARTALAAP_API_KEY>",
-     "campaignName": "registration_received",
+     "campaignName": "registration_received_v2",
      "destination": "+919876543210",
      "userName": "MarketingZilla",
-     "templateParams": ["Ravi Kumar", "Summer Cup"],
-     "source": "API Broadcast : 75da8c27-7570-4c8a-979b-444a60be2201",
+     "templateParams": ["Summer Cup", "Ravi Kumar"],
+     "source": "API Broadcast : 33631cf8-ece4-448e-b17f-8856a473415c",
      "media": [], "buttons": [], "carouselCards": [], "location": [], "limitedTimeOffer": []
    }
    ```
@@ -70,9 +71,9 @@ order (`templateFor` in `convex/notifications.ts`).
 
 | Campaign | `{{1}}` | `{{2}}` | `{{3}}` | `{{4}}` | `{{5}}` | `{{6}}` |
 | -------- | ------- | ------- | ------- | ------- | ------- | ------- |
-| `registration_received` | Tournament name | Player name | | | | |
-| `registration_approved` | Tournament name | Player name | Auction time (`Sun 10 Jan 2027, 7:00 PM IST`, or `To be announced`) | Live auction link | | |
-| `player_sold` | Player name | Team name | Owner name | Captain name (or "—") | Sold price without ₹ (`1,50,000`) | Live auction link |
+| `registration_received_v2` | Tournament name | Player name | | | | |
+| `registration_approved_v2` | Tournament name | Player name | Auction time (`Sun 10 Jan 2027, 7:00 PM IST`, or `To be announced`) | Live auction link | | |
+| `player_sold_v2` | Player name | Team name | Owner name | Captain name (or "—") | Sold price without ₹ (`1,50,000`) | Live auction link |
 | `auction_reminder` | Tournament name | Player name | Start time (`7:00 PM IST`) | Live auction link | | |
 
 The live auction link is `APP_URL/auction/<link name>` (the tournament id when
@@ -88,7 +89,7 @@ template's **Footer** field. Keep the promotion out ("Planning your own
 tournament?"): it would make Meta class the template as Marketing, which costs
 more, is rate-limited per person, and goes beyond what players agreed to.
 
-`registration_received`
+`registration_received_v2`
 
 ```
 🏏 *Bid11Pro | {{1}}*
@@ -99,7 +100,7 @@ The organiser will review your entry. We'll message you here once you're approve
 Auction on Bid11Pro: bid11pro.kaviljain.com
 ```
 
-`registration_approved`
+`registration_approved_v2`
 
 ```
 ✅ *Bid11Pro | {{1}}*
@@ -112,7 +113,7 @@ Good news, {{2}}! You're approved and in the player pool.
 We'll message you here when a team picks you.
 ```
 
-`player_sold`
+`player_sold_v2`
 
 ```
 🎉 *SOLD! Congratulations {{1}}*
@@ -149,23 +150,20 @@ or `unsold`) who has a phone number and didn't decline WhatsApp, the same rule
 as `player_sold`, including players the organiser added. Changing the time
 schedules it for the new time; a player gets one reminder per auction time.
 Owners can switch it off with the "Auction-day WhatsApp reminder" box next to
-the auction time (`tournaments:setAuctionReminder`). It has no built-in
-campaign source: until `VARTALAAP_SOURCE_REMINDER` is set, each reminder fails
-with "VARTALAAP_SOURCE_REMINDER is not set" and can be resent from the
-Registrations page once it is.
+the auction time (`tournaments:setAuctionReminder`).
 
 Each template is its own Vartalaap campaign with its own `source`
-("API Broadcast : …"). Set a new campaign's source in
+("API Broadcast : …"). The app's defaults are the four campaigns above, with
+their sources in `VARTALAAP_SOURCE`, so no setting is needed. To use another
+campaign without a code change, set its name in `WHATSAPP_TEMPLATE_REGISTERED`,
+`WHATSAPP_TEMPLATE_APPROVED`, `WHATSAPP_TEMPLATE_REMINDER` or
+`WHATSAPP_TEMPLATE_NAME` (sold), and its source in
 `VARTALAAP_SOURCE_REGISTERED`, `VARTALAAP_SOURCE_APPROVED`,
-`VARTALAAP_SOURCE_SOLD` or `VARTALAAP_SOURCE_REMINDER`; without them the app
-uses the sources in `VARTALAAP_SOURCE` (there is none for the reminder). To send under a different campaign name, set
-`WHATSAPP_TEMPLATE_REGISTERED`, `WHATSAPP_TEMPLATE_APPROVED` or
-`WHATSAPP_TEMPLATE_REMINDER` or `WHATSAPP_TEMPLATE_NAME` (player_sold).
+`VARTALAAP_SOURCE_REMINDER` or `VARTALAAP_SOURCE_SOLD`.
 
-**Switch over in one go.** The parameters must match the approved template
-exactly, so set the new campaign names and sources on a deployment at the
-moment this code reaches it: the old templates take different parameters and
-Vartalaap would refuse the send.
+The parameters must match the approved template exactly. Remove any leftover
+`WHATSAPP_TEMPLATE_*` setting from before the `_v2` campaigns (production still
+had `WHATSAPP_TEMPLATE_NAME` from Meta): it would send to the old template.
 
 ## Convex environment variables
 
@@ -180,8 +178,7 @@ needed.
 | `WHATSAPP_DEFAULT_COUNTRY_CODE` | no | Default `91`, for bare 10-digit numbers |
 | `WHATSAPP_NOTIFICATIONS_ENABLED` | no | `false` stops every send |
 | `WHATSAPP_PROVIDER` | no | `log` (development): log instead of sending |
-| `VARTALAAP_SOURCE_REMINDER` | for the reminder | The `auction_reminder` campaign's `source` |
-| `VARTALAAP_SOURCE_REGISTERED` / `_APPROVED` / `_SOLD` | no | The campaign's `source` (above) |
+| `VARTALAAP_SOURCE_*` | no | Campaign `source` overrides (above) |
 | `WHATSAPP_TEMPLATE_*` | no | Campaign name overrides (above) |
 | `APP_URL` | no | Site used in links; default `https://bid11pro.kaviljain.com` |
 
@@ -203,8 +200,10 @@ Player numbers are normalized to E.164 (`toE164`) and sent with a leading `+`:
 1. Set `VARTALAAP_API_KEY` on the dev deployment, and make sure
    `WHATSAPP_PROVIDER` is not `log`.
 2. Register yourself, with the WhatsApp box ticked, on a free test tournament:
-   you should get `registration_received`. Approve the entry for
-   `registration_approved`; sell the player in a live auction for `player_sold`.
+   you should get `registration_received_v2`. Set an auction time a little
+   over 3 hours ahead and approve the entry for `registration_approved_v2`;
+   `auction_reminder` follows 3 hours before the start; sell the player in a
+   live auction for `player_sold_v2`.
 3. On the Registrations page the message shows `sent`; a `failed` one shows
    Vartalaap's error. Check the Convex logs for `[whatsapp]` lines and the
    Vartalaap dashboard for delivery.

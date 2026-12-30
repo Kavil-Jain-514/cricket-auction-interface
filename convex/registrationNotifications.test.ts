@@ -86,11 +86,11 @@ describe("registration messages", () => {
     expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
     expect(JSON.parse(init.body as string)).toEqual({
       apiKey: "test-key",
-      campaignName: "registration_received",
+      campaignName: "registration_received_v2",
       destination: "+919876543210",
       userName: "MarketingZilla",
       templateParams: ["Msg Cup", "Ravi Kumar"],
-      source: "API Broadcast : 75da8c27-7570-4c8a-979b-444a60be2201",
+      source: "API Broadcast : 33631cf8-ece4-448e-b17f-8856a473415c",
       media: [],
       buttons: [],
       carouselCards: [],
@@ -111,7 +111,7 @@ describe("registration messages", () => {
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 
     const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string));
-    expect(bodies.find((b) => b.campaignName === "registration_approved")?.templateParams).toEqual([
+    expect(bodies.find((b) => b.campaignName === "registration_approved_v2")?.templateParams).toEqual([
       "Msg Cup",
       "Ravi Kumar",
       "Sun 10 Jan 2027, 7:00 PM IST",
@@ -130,7 +130,7 @@ describe("registration messages", () => {
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 
     const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string));
-    expect(bodies.find((b) => b.campaignName === "registration_approved")?.templateParams.slice(2)).toEqual([
+    expect(bodies.find((b) => b.campaignName === "registration_approved_v2")?.templateParams.slice(2)).toEqual([
       "To be announced",
       `https://staging.example.com/auction/${tournamentId}`,
     ]);
@@ -159,9 +159,9 @@ describe("registration messages", () => {
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 
     const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string));
-    expect(bodies.find((b) => b.campaignName === "registration_approved")).toMatchObject({
+    expect(bodies.find((b) => b.campaignName === "registration_approved_v2")).toMatchObject({
       userName: "OtherAccount",
-      source: "API Broadcast : d2b4f2af-fb4b-4822-8b76-8771475ed7c4",
+      source: "API Broadcast : bf0b3528-8a36-4e1d-b47a-1f83479f05df",
     });
   });
 
