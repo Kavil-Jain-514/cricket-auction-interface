@@ -32,6 +32,8 @@ interface Team {
 interface AuctionCompleteScreenProps {
   tournamentName: string;
   tournamentId: string;
+  /** The tournament's link name, for its links; the id is used when absent. */
+  linkName?: string;
   tournamentLogoUrl?: string;
   soldPlayers: SoldPlayer[];
   teams: Team[];
@@ -49,6 +51,7 @@ interface AuctionCompleteScreenProps {
 export function AuctionCompleteScreen({
   tournamentName,
   tournamentId,
+  linkName,
   tournamentLogoUrl,
   soldPlayers,
   teams,
@@ -264,7 +267,7 @@ export function AuctionCompleteScreen({
             )}
             {tournamentId && (
               <ShareResultsButton
-                tournamentId={tournamentId}
+                linkName={linkName ?? tournamentId}
                 tournamentName={tournamentName}
                 className="h-11 px-5 border-slate-500 bg-slate-800 text-slate-100 hover:bg-slate-700 hover:text-white"
               />
@@ -272,7 +275,7 @@ export function AuctionCompleteScreen({
             {isAdmin && tournamentId && (
               <ExportResultsButton tournamentId={tournamentId as Id<"tournaments">} />
             )}
-            <Link href={`/tournament/${tournamentId}`}>
+            <Link href={`/tournament/${linkName ?? tournamentId}`}>
               <Button size="lg" variant="outline">
                 Back to Tournament
               </Button>

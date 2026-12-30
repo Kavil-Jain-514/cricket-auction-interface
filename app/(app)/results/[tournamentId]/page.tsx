@@ -40,11 +40,13 @@ export async function generateMetadata({ params }: ResultsPageProps): Promise<Me
     .join(' · ');
 
   // Images come from opengraph-image.tsx / twitter-image.tsx next to this page.
+  // The link name when it has one (proxy.ts shows this page for it).
+  const url = `/results/${results.tournament.slug ?? tournamentId}`;
   return {
     title,
     description,
-    alternates: { canonical: `/results/${tournamentId}` },
-    openGraph: { type: 'website', title, description, url: `/results/${tournamentId}` },
+    alternates: { canonical: url },
+    openGraph: { type: 'website', title, description, url },
     twitter: { card: 'summary_large_image', title, description },
   };
 }

@@ -18,6 +18,7 @@ import { RegistrationDeviceCard, RegistrationFeeCard, RegistrationLogosCard } fr
 import { useTournamentRole } from '@/hooks/useTournamentRole';
 import { DEFAULT_REQUIRED_FIELDS, normalizeQuestions, validateFormQuestions, type Question, type RequiredFields, type StandardField } from '@/convex/registrationForm';
 import { getErrorMessage } from '@/lib/utils';
+import { useLinkSegment } from '@/hooks/useLinkSegment';
 
 /** Drop blank option lines before validating (the textarea keeps them while typing). */
 const tidy = (questions: Question[]) =>
@@ -27,6 +28,8 @@ const tidy = (questions: Question[]) =>
 export default function RegistrationFormPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const tournamentId = id as Id<"tournaments">;
+  // The link name in the address bar (or the id), for this page's links.
+  const linkName = useLinkSegment('tournament', tournamentId);
   const { canManage, isLoading } = useTournamentRole(tournamentId);
   const tournament = useQuery(api.tournaments.getById, { id: tournamentId });
   const saved = useQuery(api.registrationForms.get, canManage ? { tournamentId } : 'skip');
@@ -52,7 +55,7 @@ export default function RegistrationFormPage({ params }: { params: Promise<{ id:
           ? { base: saved.version, questions: saved.questions, requiredFields: saved.requiredFields, hiddenFields: saved.hiddenFields, ...patch }
           : d,
     );
-  const formUrl = typeof window !== 'undefined' ? `${window.location.origin}/register/${tournamentId}` : `/register/${tournamentId}`;
+  const formUrl = typeof window !== 'undefined' ? `${window.location.origin}/register/${linkName}` : `/register/${linkName}`;
 
   const handleSave = async () => {
     if (!draft) return;
@@ -101,7 +104,7 @@ export default function RegistrationFormPage({ params }: { params: Promise<{ id:
 
   return shell(
     <>
-      <Link href={`/tournament/${tournamentId}/registrations`} className="inline-flex min-h-11 items-center gap-1 text-sm text-slate-400 hover:text-white">
+      <Link href={`/tournament/${linkName}/registrations`} className="inline-flex min-h-11 items-center gap-1 text-sm text-slate-400 hover:text-white">
         <ArrowLeft className="h-4 w-4" /> Registrations
       </Link>
       <div>

@@ -213,6 +213,7 @@ const MUTATIONS: Record<string, (as: Caller, fx: Fx) => Promise<unknown>> = {
   "teams:setTeamPurses": (as, fx) =>
     as.mutation(api.teams.setTeamPurses, { tournamentId: fx.tA, purses: [{ teamId: fx.teamA1, purse: 2_000_000 }] }),
   "tournaments:update": (as, fx) => as.mutation(api.tournaments.update, { id: fx.tA, name: "Hijacked" }),
+  "tournamentLinks:setLinkName": (as, fx) => as.mutation(api.tournamentLinks.setLinkName, { tournamentId: fx.tA, slug: "hijacked-cup" }),
   "tournaments:setRegistrationFee": (as, fx) => as.mutation(api.tournaments.setRegistrationFee, { tournamentId: fx.tA, fee: 0 }),
   "tournaments:setOneRegistrationPerDevice": (as, fx) =>
     as.mutation(api.tournaments.setOneRegistrationPerDevice, { tournamentId: fx.tA, enabled: true }),
@@ -248,7 +249,7 @@ const NOT_STAFF_SCOPED: Record<string, string> = {
 /** Every table a tournament's data lives in, for a before/after comparison. */
 async function snapshot(t: T) {
   return await t.run(async (ctx) => {
-    const tables = ["tournaments", "teams", "players", "auctionRooms", "liveBids", "bidRequests", "teamMembers", "teamInvites", "tournamentStaff", "staffInvites", "groupDraws", "paymentOrders", "registrations", "teamRequests"] as const;
+    const tables = ["tournaments", "tournamentSlugs", "teams", "players", "auctionRooms", "liveBids", "bidRequests", "teamMembers", "teamInvites", "tournamentStaff", "staffInvites", "groupDraws", "paymentOrders", "registrations", "teamRequests"] as const;
     const out: Record<string, unknown> = {};
     for (const table of tables) out[table] = await ctx.db.query(table).collect();
     return JSON.stringify(out);
@@ -310,6 +311,7 @@ describe("auctioneer role", () => {
   test.each([
     "tournaments:update",
     "tournaments:deleteTournament",
+    "tournamentLinks:setLinkName",
     "teams:create",
     "teams:setTeamPurses",
     "players:create",

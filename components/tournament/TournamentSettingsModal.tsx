@@ -19,6 +19,7 @@ import { validateCategories, validateIncrementSlabs, validateSquadRules } from '
 import type { SquadRule } from '@/convex/squadRules';
 import { bidTimerLabel, bidTimerOptions } from '@/lib/bidTimer';
 import { StaffManager } from './StaffManager';
+import { LinkNameEditor } from './LinkNameEditor';
 import type { TournamentFormat } from '@/lib/couple';
 import { formatRupees } from '@/convex/bidRules';
 import { formatCurrency, getErrorMessage } from '@/lib/utils';
@@ -46,6 +47,8 @@ interface TournamentSettingsModalProps {
     name: string;
     description?: string;
     logoUrl?: string;
+    /** The link name (convex/tournamentLinks.ts). */
+    slug?: string;
     sponsors?: Array<{ name: string; type?: string; logoUrl?: string }>;
     settings: {
       basePurse: number;
@@ -312,6 +315,7 @@ export function TournamentSettingsModal({
           >
             <Input id="footerText" value={formData.footerText} onChange={(e) => patch({ footerText: e.target.value })} placeholder="e.g., Hosted by Sunrise Cricket Club" maxLength={120} className={formInputCls} />
           </Field>
+          <LinkNameEditor tournamentId={tournamentId} slug={currentSettings.slug} />
           <Field
             label="Tournament type"
             htmlFor="format"

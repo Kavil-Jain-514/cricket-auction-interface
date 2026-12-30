@@ -22,6 +22,7 @@ import { buildRegistrationRows, formatAnswer, sortByRegistered, type RegisteredO
 import { formatSaleTime } from '@/lib/resultsWorkbook';
 import { CoupleDetails } from '@/components/players/CoupleDetails';
 import { GENDER_LABEL } from '@/lib/couple';
+import { useLinkSegment } from '@/hooks/useLinkSegment';
 
 type Status = 'pending_payment' | 'paid' | 'approved' | 'rejected';
 const FILTERS: Array<{ key: Status | 'all'; label: string }> = [
@@ -62,6 +63,8 @@ const STATUS_LABEL: Record<Status, string> = {
 export default function RegistrationsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const tournamentId = id as Id<"tournaments">;
+  // The link name in the address bar (or the id), for this page's links.
+  const linkName = useLinkSegment('tournament', tournamentId);
   const { canManage, canReviewRegistrations: canReview, isLoading } = useTournamentRole(tournamentId);
   const tournament = useQuery(api.tournaments.getById, { id: tournamentId });
   const rows = useQuery(api.registrations.list, canReview ? { tournamentId } : 'skip');
@@ -108,7 +111,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
   // Looked up from the live list so the card follows approve/reject.
   const opened = openId ? (rows ?? []).find((r) => r._id === openId) : undefined;
   const readyCount = (rows ?? []).filter((r) => r.status === 'paid').length;
-  const link = typeof window !== 'undefined' ? `${window.location.origin}/register/${tournamentId}` : '';
+  const link = typeof window !== 'undefined' ? `${window.location.origin}/register/${linkName}` : '';
 
   const exportRows = async () => {
     if (!rows) return;
@@ -180,7 +183,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
     <div className="min-h-screen bg-slate-950 text-white">
       <Navbar />
       <main className="mx-auto max-w-5xl px-4 py-6 sm:py-8 space-y-5">
-        <Link href={`/tournament/${tournamentId}`} className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white">
+        <Link href={`/tournament/${linkName}`} className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white">
           <ArrowLeft className="w-4 h-4" /> {tournament?.name ?? 'Tournament'}
         </Link>
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -194,7 +197,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
               {canManage && (
                 <>
                   {' '}
-                  <Link href={`/tournament/${tournamentId}/registration-form`} className="text-blue-300 underline-offset-2 hover:underline">
+                  <Link href={`/tournament/${linkName}/registration-form`} className="text-blue-300 underline-offset-2 hover:underline">
                     Change the fee or form
                   </Link>
                 </>
@@ -211,7 +214,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
             </Button>
             {canManage && (
               <Button asChild variant="outline" className="border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white">
-                <Link href={`/tournament/${tournamentId}/registration-form`}>
+                <Link href={`/tournament/${linkName}/registration-form`}>
                   <ListChecks className="w-4 h-4" /> Edit form &amp; share
                 </Link>
               </Button>
