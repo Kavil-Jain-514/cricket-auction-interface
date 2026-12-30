@@ -10,16 +10,17 @@ import { overlayUrl, type OverlayTheme } from '@/lib/overlayParams';
 import { openBroadcastWindow } from '@/lib/broadcastWindow';
 
 interface BroadcastMenuProps {
-  auctionRoomId: string;
+  /** What follows /auction/ in the auction's link: its link name or room id. */
+  auctionLink: string;
 }
 
 /** Console button + panel with the copyable OBS / vMix Browser Source URL. */
-export function BroadcastMenu({ auctionRoomId }: BroadcastMenuProps) {
+export function BroadcastMenu({ auctionLink }: BroadcastMenuProps) {
   const [open, setOpen] = useState(false);
   const [theme, setTheme] = useState<OverlayTheme>('dark');
   const [safe, setSafe] = useState(false);
 
-  const url = () => overlayUrl(window.location.origin, auctionRoomId, { theme, safe });
+  const url = () => overlayUrl(window.location.origin, auctionLink, { theme, safe });
 
   const copy = async () => {
     try {

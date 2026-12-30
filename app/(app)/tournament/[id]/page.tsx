@@ -21,11 +21,14 @@ import { PlanButton } from '@/components/plans/PlanCard';
 import { SnapshotsCard } from '@/components/tournament/SnapshotsCard';
 import { useTournamentRole } from '@/hooks/useTournamentRole';
 import { useConfirm } from '@/components/ui/confirm-dialog';
+import { useLinkSegment } from '@/hooks/useLinkSegment';
 
 export default function TournamentDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const router = useRouter();
   const { id } = use(params);
   const tournamentId = id as Id<"tournaments">;
+  // The link name in the address bar (or the id), for this page's links.
+  const linkName = useLinkSegment('tournament', tournamentId);
   const [showSettings, setShowSettings] = useState(false);
   // Owners manage the tournament; auctioneers only run the auction console.
   const { canManage, canRunAuction, canReviewRegistrations, isRegistrar, isSuperAdmin } = useTournamentRole(tournamentId);
@@ -88,8 +91,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
       return;
     }
 
-    const activeRoom = auctionRooms[0];
-    router.push(`/auction/${activeRoom._id}`);
+    router.push(`/auction/${linkName}`);
   };
 
   const handleStartAuction = () => {
@@ -421,7 +423,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
                   variant="outline"
                   className="border-slate-600 text-slate-300 hover:bg-slate-700 hover:text-white h-11 px-4 sm:px-5 text-sm"
                 >
-                  <a href={`/auction/${auctionRooms[0]._id}/qr?tournament=${tournamentId}`} target="_blank" rel="noopener noreferrer">
+                  <a href={`/auction/${linkName}/qr?tournament=${tournamentId}`} target="_blank" rel="noopener noreferrer">
                     <QrCode className="w-4 h-4 mr-2" />
                     Auction QR Code
                   </a>
@@ -429,7 +431,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
               )}
 
               {canReviewRegistrations && (
-                <Link href={`/tournament/${tournamentId}/registrations`}>
+                <Link href={`/tournament/${linkName}/registrations`}>
                   <Button variant="outline" className="border-slate-600 text-slate-300 hover:bg-slate-700 hover:text-white h-11 px-4 sm:px-5 text-sm">
                     <ClipboardList className="w-4 h-4 mr-2" />
                     Registrations
@@ -455,7 +457,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
 
               {/* Public results page — only exists once completed and active. */}
               {tournament.status === 'completed' && isTournamentActive && (
-                <ShareResultsButton tournamentId={tournamentId} tournamentName={tournament.name} />
+                <ShareResultsButton linkName={linkName} tournamentName={tournament.name} />
               )}
 
               {canManage && auctionRooms && auctionRooms.length > 0 && (
@@ -555,7 +557,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
 
         {/* Quick Actions */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 lg:gap-6">
-          <Link href={`/tournament/${tournamentId}/teams`}>
+          <Link href={`/tournament/${linkName}/teams`}>
             <div className="bg-slate-800/50 border border-slate-700 rounded-xl p-5 sm:p-6 lg:p-8 hover:border-blue-500 active:scale-[0.98] transition cursor-pointer group">
               <div className="flex items-center justify-between mb-3 sm:mb-4">
                 <div className="p-2.5 sm:p-3 bg-blue-500/20 rounded-xl">
@@ -574,7 +576,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
             </div>
           </Link>
 
-          <Link href={`/tournament/${tournamentId}/players`}>
+          <Link href={`/tournament/${linkName}/players`}>
             <div className="bg-slate-800/50 border border-slate-700 rounded-xl p-5 sm:p-6 lg:p-8 hover:border-green-500 active:scale-[0.98] transition cursor-pointer group">
               <div className="flex items-center justify-between mb-3 sm:mb-4">
                 <div className="p-2.5 sm:p-3 bg-green-500/20 rounded-xl">
@@ -594,7 +596,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
           </Link>
 
 
-          <Link href={`/tournament/${tournamentId}/groups`}>
+          <Link href={`/tournament/${linkName}/groups`}>
             <div className="bg-slate-800/50 border border-slate-700 rounded-xl p-5 sm:p-6 lg:p-8 hover:border-purple-500 active:scale-[0.98] transition cursor-pointer group">
               <div className="flex items-center justify-between mb-3 sm:mb-4">
                 <div className="p-2.5 sm:p-3 bg-purple-500/20 rounded-xl">
@@ -619,7 +621,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
 
           {/* Uncomment and use if you want the stats card */}
           {/*
-        <Link href={`/tournament/${tournamentId}/stats`}>
+        <Link href={`/tournament/${linkName}/stats`}>
           <div className="bg-slate-800/50 border border-slate-700 rounded-xl p-8 hover:border-purple-500 transition cursor-pointer group">
             <Trophy className="w-12 h-12 text-purple-500 mb-4 group-hover:scale-110 transition" />
             <h3 className="text-2xl font-bold mb-2">View Statistics</h3>
@@ -675,6 +677,7 @@ export default function TournamentDetailPage({ params }: { params: Promise<{ id:
             name: tournament.name,
             description: tournament.description,
             logoUrl: tournament.logoUrl,
+            slug: tournament.slug,
             sponsors: tournament.sponsors,
             settings: tournament.settings,
             status: tournament.status,

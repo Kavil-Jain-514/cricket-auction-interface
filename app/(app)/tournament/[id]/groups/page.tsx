@@ -16,10 +16,13 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import { GroupDrawSetup } from '@/components/groups/GroupDrawSetup';
 import { GroupDrawReveal } from '@/components/groups/GroupDrawReveal';
 import { GroupTable } from '@/components/groups/GroupTable';
+import { useLinkSegment } from '@/hooks/useLinkSegment';
 
 export default function GroupsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const tournamentId = id as Id<"tournaments">;
+  // The link name in the address bar (or the id), for this page's links.
+  const linkName = useLinkSegment('tournament', tournamentId);
   const { canManage } = useTournamentRole(tournamentId);
   const confirm = useConfirm();
 
@@ -110,7 +113,7 @@ export default function GroupsPage({ params }: { params: Promise<{ id: string }>
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
         {/* Header */}
         <div className="mb-6 sm:mb-8">
-          <Link href={`/tournament/${tournamentId}`} className="inline-flex items-center gap-2 text-slate-400 hover:text-white transition mb-4 min-h-11 touch-target">
+          <Link href={`/tournament/${linkName}`} className="inline-flex items-center gap-2 text-slate-400 hover:text-white transition mb-4 min-h-11 touch-target">
             <ArrowLeft className="w-5 h-5" />
             <span>Back to Tournament</span>
           </Link>
@@ -208,7 +211,7 @@ export default function GroupsPage({ params }: { params: Promise<{ id: string }>
               <p className="text-slate-400 mb-6 text-sm sm:text-base">
                 Add teams to the tournament before running a group draw
               </p>
-              <Link href={`/tournament/${tournamentId}/teams`}>
+              <Link href={`/tournament/${linkName}/teams`}>
                 <Button className="min-h-11 touch-target">Manage Teams</Button>
               </Link>
             </div>
