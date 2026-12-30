@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 // Phase 10: WhatsApp on registration and on approval, through the same
 // outbox as "player sold": never blocks the request, never sends twice,
-// consent and opt-outs respected, delivery tracked by a signed webhook.
+// consent and opt-outs respected. Sent through Vartalaap (MarketingZilla).
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
@@ -11,7 +11,7 @@ const modules = import.meta.glob(["./**/*.{ts,js}", "!./**/*.test.{ts,js}"]);
 
 const OWNER = { email: "owner@test.com", subject: "owner|1" };
 const AUCTIONEER = { email: "auctioneer@test.com", subject: "auctioneer|1" };
-const APP_SECRET = "meta_app_secret";
+const VARTALAAP_URL = "https://api.vartalaap.io/api/v2/broadcast/api/send";
 
 async function setup(t: ReturnType<typeof convexTest>, settings: Record<string, unknown> = {}) {
   return await t.run(async (ctx) => {
@@ -52,53 +52,99 @@ async function hmacHex(secret: string, body: string): Promise<string> {
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function webhook(t: ReturnType<typeof convexTest>, payload: unknown, secret = APP_SECRET) {
-  const body = JSON.stringify(payload);
-  return await t.fetch("/whatsapp/webhook", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Hub-Signature-256": `sha256=${await hmacHex(secret, body)}` },
-    body,
-  });
-}
+/** What Vartalaap answers when it accepts a message. */
+const accepted = (id: string) => Response.json({ success: "true", submitted_message_id: id });
 
 beforeEach(() => {
   vi.useFakeTimers();
-  process.env.WHATSAPP_PHONE_NUMBER_ID = "pn";
-  process.env.WHATSAPP_ACCESS_TOKEN = "tok";
-  process.env.WHATSAPP_APP_SECRET = APP_SECRET;
-  process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = "verify-me";
+  process.env.VARTALAAP_API_KEY = "test-key";
 });
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  for (const key of ["WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_APP_SECRET", "WHATSAPP_WEBHOOK_VERIFY_TOKEN", "WHATSAPP_PROVIDER", "WHATSAPP_NOTIFICATIONS_ENABLED"]) {
+  for (const key of ["VARTALAAP_API_KEY", "VARTALAAP_USER_NAME", "WHATSAPP_PROVIDER", "WHATSAPP_NOTIFICATIONS_ENABLED"]) {
     delete process.env[key];
   }
 });
 
 describe("registration messages", () => {
-  test("registering queues one 'received' message and sends the registration template", async () => {
+  test("registering queues one 'received' message and sends it to Vartalaap's registration_received campaign", async () => {
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);
-    const fetchMock = vi.fn(async () => Response.json({ messages: [{ id: "wamid.r1" }] }));
+    const fetchMock = vi.fn(async () => accepted("v.r1"));
     vi.stubGlobal("fetch", fetchMock);
 
     await t.mutation(api.registrations.submit, entry(tournamentId));
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 
     const [row] = await outbox(t);
-    expect(row).toMatchObject({ kind: "registration_received", status: "sent", messageId: "wamid.r1" });
-    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
-    expect(body).toMatchObject({
-      to: "919876543210",
-      template: { name: "registration_received", components: [{ type: "body", parameters: [{ text: "Ravi Kumar" }, { text: "Msg Cup" }] }] },
+    expect(row).toMatchObject({ kind: "registration_received", status: "sent", messageId: "v.r1" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(VARTALAAP_URL);
+    expect(init.method).toBe("POST");
+    expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
+    expect(JSON.parse(init.body as string)).toEqual({
+      apiKey: "test-key",
+      campaignName: "registration_received",
+      destination: "+919876543210",
+      userName: "MarketingZilla",
+      templateParams: ["Ravi Kumar", "Msg Cup"],
+      source: "API Broadcast : 75da8c27-7570-4c8a-979b-444a60be2201",
+      media: [],
+      buttons: [],
+      carouselCards: [],
+      location: [],
+      limitedTimeOffer: [],
     });
+  });
+
+  test("approval goes to the registration_approved campaign; VARTALAAP_USER_NAME overrides the account name", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    process.env.VARTALAAP_USER_NAME = "OtherAccount";
+    const fetchMock = vi.fn(async () => accepted("v.a1"));
+    vi.stubGlobal("fetch", fetchMock);
+    const { registrationId } = await t.mutation(api.registrations.submit, entry(tournamentId));
+    await t.withIdentity(OWNER).mutation(api.registrations.approve, { registrationId: registrationId! });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string));
+    expect(bodies.find((b) => b.campaignName === "registration_approved")).toMatchObject({
+      userName: "OtherAccount",
+      templateParams: ["Ravi Kumar", "Msg Cup"],
+      source: "API Broadcast : d2b4f2af-fb4b-4822-8b76-8771475ed7c4",
+    });
+  });
+
+  test("without VARTALAAP_API_KEY nothing is sent and the message is skipped as not configured", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    delete process.env.VARTALAAP_API_KEY;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await t.mutation(api.registrations.submit, entry(tournamentId));
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await outbox(t))[0]).toMatchObject({ status: "skipped", lastError: "not_configured" });
+  });
+
+  test("a 200 that Vartalaap marks unsuccessful is retried, never counted as sent", async () => {
+    const t = convexTest(schema, modules);
+    const { tournamentId } = await setup(t);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: "false", message: "Campaign not live" })));
+    await t.mutation(api.registrations.submit, entry(tournamentId));
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const [row] = await outbox(t);
+    expect(row).toMatchObject({ status: "failed", attempts: 5 });
+    expect(row.lastError).toContain("Campaign not live");
+    expect(row.lastError).not.toContain("test-key");
   });
 
   test("approving queues one 'approved' message; approving can't send it twice", async () => {
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ messages: [{ id: "wamid.x" }] })));
+    vi.stubGlobal("fetch", vi.fn(async () => accepted("v.x")));
     await t.mutation(api.registrations.submit, entry(tournamentId));
     const [registration] = await t.withIdentity(OWNER).query(api.registrations.list, { tournamentId });
     await t.withIdentity(OWNER).mutation(api.registrations.approve, { registrationId: registration._id });
@@ -127,7 +173,7 @@ describe("registration messages", () => {
     const [row] = await outbox(t);
     expect(row.status).toBe("failed");
     expect(row.attempts).toBe(5);
-    expect(row.lastError).toContain("meta_503");
+    expect(row.lastError).toContain("vartalaap_503");
   });
 
   test("the organiser sees message status and can resend a failed one; others can't", async () => {
@@ -142,14 +188,14 @@ describe("registration messages", () => {
     await expect(t.withIdentity(AUCTIONEER).query(api.notifications.listForTournament, { tournamentId })).rejects.toThrow(/access/);
     await expect(t.withIdentity(AUCTIONEER).mutation(api.notifications.resend, { notificationId: status._id })).rejects.toThrow(/access/);
 
-    const fetchMock = vi.fn(async () => Response.json({ messages: [{ id: "wamid.again" }] }));
+    const fetchMock = vi.fn(async () => accepted("v.again"));
     vi.stubGlobal("fetch", fetchMock);
     await t.withIdentity(OWNER).mutation(api.notifications.resend, { notificationId: status._id });
     // A second click before it sends doesn't queue another message.
     await expect(t.withIdentity(OWNER).mutation(api.notifications.resend, { notificationId: status._id })).rejects.toThrow(/Only failed/);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect((await outbox(t))[0]).toMatchObject({ status: "sent", messageId: "wamid.again" });
+    expect((await outbox(t))[0]).toMatchObject({ status: "sent", messageId: "v.again" });
     const audit = await t.run((ctx) => ctx.db.query("auditLogs").collect());
     expect(audit.some((a) => a.action === "resend_whatsapp")).toBe(true);
   });
@@ -245,46 +291,23 @@ describe("a registration with a fee is confirmed only once the fee is covered", 
   });
 });
 
-describe("WhatsApp webhook", () => {
-  test("GET verifies the subscription only with the right token", async () => {
-    const t = convexTest(schema, modules);
-    const ok = await t.fetch("/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=42", { method: "GET" });
-    expect([ok.status, await ok.text()]).toEqual([200, "42"]);
-    const bad = await t.fetch("/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=42", { method: "GET" });
-    expect(bad.status).toBe(403);
-  });
-
-  test("a bad signature changes nothing", async () => {
-    const t = convexTest(schema, modules);
-    const res = await webhook(t, { entry: [] }, "wrong-secret");
-    expect(res.status).toBe(401);
-  });
-
-  test("delivery statuses update the outbox; STOP opts the number out and START back in", async () => {
+describe("opt-outs and the old Meta webhook", () => {
+  test("a number that replied STOP before the switch is still never messaged", async () => {
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ messages: [{ id: "wamid.d1" }] })));
+    await t.run((ctx) => ctx.db.insert("whatsappOptOuts", { phone: "919876543210", at: Date.now() }));
+    const fetchMock = vi.fn(async () => accepted("v.1"));
+    vi.stubGlobal("fetch", fetchMock);
     await t.mutation(api.registrations.submit, entry(tournamentId));
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-
-    const change = (value: unknown) => ({ entry: [{ changes: [{ field: "messages", value }] }] });
-    expect((await webhook(t, change({ statuses: [{ id: "wamid.d1", status: "delivered" }] }))).status).toBe(200);
-    expect((await outbox(t))[0].status).toBe("delivered");
-    // An older "sent" arriving late never moves it back.
-    await webhook(t, change({ statuses: [{ id: "wamid.d1", status: "sent" }] }));
-    expect((await outbox(t))[0].status).toBe("delivered");
-
-    await webhook(t, change({ messages: [{ from: "919876543210", type: "text", text: { body: " stop " } }] }));
-    const fetchMock = vi.fn(async () => Response.json({ messages: [{ id: "wamid.2" }] }));
-    vi.stubGlobal("fetch", fetchMock);
-    await t.mutation(api.registrations.submit, entry(tournamentId, { name: "Ravi Two" }));
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect((await outbox(t)).find((r) => r.payload.playerName === "Ravi Two")).toMatchObject({ status: "skipped", lastError: "opted_out" });
+    expect((await outbox(t))[0]).toMatchObject({ status: "skipped", lastError: "opted_out" });
+  });
 
-    await webhook(t, change({ messages: [{ from: "919876543210", type: "text", text: { body: "START" } }] }));
-    await t.mutation(api.registrations.submit, entry(tournamentId, { name: "Ravi Three" }));
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+  test("the Meta webhook is gone", async () => {
+    const t = convexTest(schema, modules);
+    const get = await t.fetch("/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=x&hub.challenge=42", { method: "GET" });
+    const post = await t.fetch("/whatsapp/webhook", { method: "POST", body: "{}" });
+    expect([get.status, post.status]).toEqual([404, 404]);
   });
 });

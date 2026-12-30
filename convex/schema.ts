@@ -492,8 +492,8 @@ export default defineSchema({
     .index("by_slug", ["slug"])
     .index("by_tournament", ["tournamentId"]),
 
-  // Numbers that replied STOP to our WhatsApp messages (E.164 digits). Never
-  // messaged again until they reply START.
+  // Numbers that replied STOP to our WhatsApp messages under the earlier Meta
+  // setup (E.164 digits). Never messaged again. Opt-outs now live in Vartalaap.
   whatsappOptOuts: defineTable({
     phone: v.string(),
     at: v.number(),

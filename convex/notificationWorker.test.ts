@@ -65,12 +65,12 @@ async function queueRows(t: ReturnType<typeof convexTest>, tournamentId: Id<"tou
 const rows = (t: ReturnType<typeof convexTest>, table: "notifications" | "workerLeases" | "registrations" | "rateLimits") =>
   t.run((ctx) => ctx.db.query(table).collect());
 
-/** Meta mock that records who was messaged and when. */
-function mockMeta() {
+/** Vartalaap mock that records who was messaged and when. */
+function mockVartalaap() {
   const calls: Array<{ to: string; at: number }> = [];
   const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
-    calls.push({ to: JSON.parse(init.body as string).to, at: Date.now() });
-    return Response.json({ messages: [{ id: `wamid.${calls.length}` }] });
+    calls.push({ to: JSON.parse(init.body as string).destination, at: Date.now() });
+    return Response.json({ success: "true", submitted_message_id: `v.${calls.length}` });
   });
   vi.stubGlobal("fetch", fetchMock);
   return calls;
@@ -78,18 +78,17 @@ function mockMeta() {
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date("2026-11-19T10:00:05Z") });
-  Object.assign(process.env, { WHATSAPP_PHONE_NUMBER_ID: "123", WHATSAPP_ACCESS_TOKEN: "token" });
+  process.env.VARTALAAP_API_KEY = "test-key";
 });
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  delete process.env.WHATSAPP_PHONE_NUMBER_ID;
-  delete process.env.WHATSAPP_ACCESS_TOKEN;
+  delete process.env.VARTALAAP_API_KEY;
 });
 
 describe("WhatsApp outbox worker", () => {
   test("300 simultaneous submits with consent: submit writes only its own rows; one paced worker sends each message once", async () => {
-    const calls = mockMeta();
+    const calls = mockVartalaap();
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);
     const tournamentBefore = await t.run((ctx) => ctx.db.get(tournamentId));
@@ -124,7 +123,7 @@ describe("WhatsApp outbox worker", () => {
   });
 
   test("overlapping worker runs, a stray run id and the old argument-less call never send a message twice", async () => {
-    const calls = mockMeta();
+    const calls = mockVartalaap();
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);
     await queueRows(t, tournamentId, 25);
@@ -144,7 +143,7 @@ describe("WhatsApp outbox worker", () => {
   });
 
   test("an expired lease never blocks sending", async () => {
-    const calls = mockMeta();
+    const calls = mockVartalaap();
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);
     await t.run((ctx) => ctx.db.insert("workerLeases", { name: "whatsapp", runId: "dead", leaseUntil: Date.now() - 1 }));
@@ -154,7 +153,7 @@ describe("WhatsApp outbox worker", () => {
   });
 
   test("a worker that died holding a live lease is taken over by the sweep once the lease runs out", async () => {
-    const calls = mockMeta();
+    const calls = mockVartalaap();
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);
     await t.run((ctx) => ctx.db.insert("workerLeases", { name: "whatsapp", runId: "dead", leaseUntil: Date.now() + 60_000 }));
@@ -171,7 +170,7 @@ describe("WhatsApp outbox worker", () => {
   });
 
   test("consent off: no queue row, no lease, nothing sent", async () => {
-    const calls = mockMeta();
+    const calls = mockVartalaap();
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);
     await t.mutation(api.registrations.submit, { tournamentId, ...entry(1, false) });
@@ -182,7 +181,7 @@ describe("WhatsApp outbox worker", () => {
   });
 
   test("a message enqueued while the worker is finishing is still sent by that run, not left for the sweep", async () => {
-    const calls = mockMeta();
+    const calls = mockVartalaap();
     const t = convexTest(schema, modules);
     const { tournamentId } = await setup(t);
     await t.run((ctx) => ctx.db.insert("workerLeases", { name: "whatsapp", runId: "A", leaseUntil: Date.now() + 60_000 }));
