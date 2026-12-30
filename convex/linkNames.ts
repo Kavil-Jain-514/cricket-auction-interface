@@ -5,7 +5,7 @@ export const LINK_NAME_MIN_LENGTH = 3;
 export const LINK_NAME_MAX_LENGTH = 60;
 const LINK_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Words that are, or may become, fixed pages under these paths (e.g. /auction/create). */
-export const RESERVED_LINK_NAMES = new Set(["create", "waiting", "new", "edit", "settings", "admin", "api", "qr", "overlay"]);
+export const RESERVED_LINK_NAMES = new Set(["create", "waiting", "link-not-found", "new", "edit", "settings", "admin", "api", "qr", "overlay"]);
 
 /** A link name from a tournament name: lowercase words joined by hyphens, 3–60 characters. */
 export function slugify(name: string): string {

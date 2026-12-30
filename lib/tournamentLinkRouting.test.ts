@@ -35,7 +35,19 @@ describe("routeTournamentLink", () => {
   });
 
   test.each([
-    "/register/unknown-cup", // nothing by that name: the page shows its own "not found"
+    "/register/unknown-cup",
+    "/results/unknown-cup",
+    "/auction/unknown-cup",
+    "/tournament/unknown-cup/teams",
+  ])("%s: nothing by that name shows the link-not-found page", async (path) => {
+    expect(await routeTournamentLink(path, resolver)).toEqual({ type: "rewrite", pathname: "/link-not-found" });
+  });
+
+  test("when the lookup itself fails the request goes through unchanged", async () => {
+    expect(await routeTournamentLink("/register/ipl-2027", async () => undefined)).toBeNull();
+  });
+
+  test.each([
     "/register/old-id", // a tournament with no name yet keeps its id link
     "/auction/no-room-cup/qr", // the QR page only needs the link itself
     "/auction/waiting",

@@ -11,10 +11,11 @@ export type LinkKind = "tournament" | "auction";
 /**
  * What a URL segment stands for: `id` is the tournament id (the auction room
  * id for "auction", null while there is no room yet) and `slug` the current
- * link name (null for a tournament that has none yet). Null when unknown.
+ * link name (null for a tournament that has none yet). Null when no
+ * tournament has that name or id; undefined when the lookup itself failed.
  */
 export type LinkResolution = { id: string | null; slug: string | null } | null;
-export type LinkResolver = (kind: LinkKind, ref: string) => Promise<LinkResolution>;
+export type LinkResolver = (kind: LinkKind, ref: string) => Promise<LinkResolution | undefined>;
 
 export type LinkRoute = { type: "rewrite" | "redirect"; pathname: string };
 
@@ -35,7 +36,8 @@ export async function routeTournamentLink(pathname: string, resolve: LinkResolve
   if (FIXED_PAGES.has(segment)) return null;
 
   const resolved = await resolve(prefix === "auction" ? "auction" : "tournament", segment);
-  if (!resolved) return null;
+  if (resolved === undefined) return null; // couldn't check: let the page try
+  if (resolved === null) return { type: "rewrite", pathname: "/link-not-found" };
   if (resolved.slug && segment !== resolved.slug) {
     return { type: "redirect", pathname: `/${prefix}/${resolved.slug}${rest}` };
   }

@@ -41,6 +41,6 @@ export const resolveTournamentLink: LinkResolver = async (kind, ref) => {
     return value;
   } catch (err) {
     console.error(`[links] couldn't look up ${key}:`, err);
-    return null;
+    return undefined;
   }
 };
