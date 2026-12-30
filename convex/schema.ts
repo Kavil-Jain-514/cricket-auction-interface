@@ -144,6 +144,9 @@ export default defineSchema({
     // tournaments:setAuctionTime. Shown in the "registration approved"
     // WhatsApp message; absent means "To be announced".
     auctionAt: v.optional(v.number()),
+    // true = the owner switched off the auction-day WhatsApp reminder
+    // (tournaments:setAuctionReminder). Absent means it is sent.
+    auctionReminderOff: v.optional(v.boolean()),
     // Denormalized player-status counts, maintained on the write side by
     // syncTournamentAuctionCounts (convex/auctionCounts.ts) so the hot
     // getAuctionRoster fan-out doesn't have to scan the players table.
@@ -396,8 +399,14 @@ export default defineSchema({
   // double click never messages twice. A worker sends, retries with backoff
   // up to MAX_ATTEMPTS, and never touches the sale or registration itself.
   notifications: defineTable({
-    kind: v.union(v.literal("player_sold"), v.literal("registration_received"), v.literal("registration_approved")),
-    // "sold:<playerId>:<teamId>", "registered:<registrationId>", "approved:<registrationId>"
+    kind: v.union(
+      v.literal("player_sold"),
+      v.literal("registration_received"),
+      v.literal("registration_approved"),
+      v.literal("auction_reminder"), // auction day, 3 hours before the start
+    ),
+    // "sold:<playerId>:<teamId>", "registered:<registrationId>", "approved:<registrationId>",
+    // "reminder:<playerId>:<auctionAt>"
     dedupeKey: v.string(),
     tournamentId: v.id("tournaments"),
     playerId: v.optional(v.id("players")), // absent for "registration_received"
@@ -419,8 +428,8 @@ export default defineSchema({
         playerName: v.string(),
         phoneNumber: v.string(),
         tournamentName: v.string(),
-        // For "registration_approved": when the auction starts and where to
-        // watch it live, as they were when the message was queued.
+        // For "registration_approved" and "auction_reminder": when the auction
+        // starts and where to watch it live, as they were when queued.
         auctionAt: v.optional(v.number()),
         link: v.optional(v.string()),
       }),

@@ -14,10 +14,21 @@ import { getErrorMessage } from '@/lib/utils';
 /**
  * When the auction starts, in India time, saved on its own. Owners only;
  * tournaments:setAuctionTime re-checks. The "registration approved" WhatsApp
- * message tells players this time.
+ * message tells players this time, and players still in the pool get an
+ * auction-day reminder 3 hours before it unless the owner switches it off.
  */
-export function AuctionTimeEditor({ tournamentId, auctionAt }: { tournamentId: Id<"tournaments">; auctionAt?: number }) {
+export function AuctionTimeEditor({
+  tournamentId,
+  auctionAt,
+  reminderOff,
+}: {
+  tournamentId: Id<"tournaments">;
+  auctionAt?: number;
+  reminderOff?: boolean;
+}) {
   const setAuctionTime = useMutation(api.tournaments.setAuctionTime);
+  const setAuctionReminder = useMutation(api.tournaments.setAuctionReminder);
+  const [reminder, setReminder] = useState(!reminderOff);
   const [value, setValue] = useState(toIndiaInput(auctionAt));
   const [saved, setSaved] = useState(auctionAt);
   const [saving, setSaving] = useState(false);
@@ -40,7 +51,19 @@ export function AuctionTimeEditor({ tournamentId, auctionAt }: { tournamentId: I
     }
   };
 
+  const toggleReminder = async (enabled: boolean) => {
+    setReminder(enabled);
+    try {
+      await setAuctionReminder({ tournamentId, enabled });
+      toast.success(enabled ? 'Auction-day reminder on.' : 'Auction-day reminder off.');
+    } catch (err) {
+      setReminder(!enabled);
+      toast.error(getErrorMessage(err));
+    }
+  };
+
   return (
+    <>
     <Field
       label="Auction date & time (India time)"
       htmlFor="auctionAt"
@@ -72,5 +95,20 @@ export function AuctionTimeEditor({ tournamentId, auctionAt }: { tournamentId: I
         )}
       </div>
     </Field>
+    <label className="mt-2 flex items-start gap-3 rounded-lg border border-slate-700 bg-slate-800/40 p-3">
+      <input
+        type="checkbox"
+        checked={reminder}
+        onChange={(e) => toggleReminder(e.target.checked)}
+        className="mt-0.5 h-4 w-4 accent-blue-600"
+      />
+      <span>
+        <span className="block text-sm font-medium">Auction-day WhatsApp reminder</span>
+        <span className="block text-xs text-slate-400">
+          3 hours before the auction, players still in the pool get &quot;the auction is today&quot; with the live link. One message per player.
+        </span>
+      </span>
+    </label>
+    </>
   );
 }

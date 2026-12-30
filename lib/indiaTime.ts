@@ -17,6 +17,14 @@ export function formatAuctionTime(auctionAt: number | undefined): string {
   return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hour}:${pad(d.getUTCMinutes())} ${hour24 < 12 ? "AM" : "PM"} IST`;
 }
 
+/** Just the clock time, e.g. "7:00 PM IST" (the auction-day message). */
+export function formatAuctionClock(auctionAt: number): string {
+  const d = new Date(auctionAt + IST_OFFSET_MS);
+  const hour24 = d.getUTCHours();
+  const hour = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${hour}:${pad(d.getUTCMinutes())} ${hour24 < 12 ? "AM" : "PM"} IST`;
+}
+
 /** The value for an <input type="datetime-local"> showing this time in India. */
 export function toIndiaInput(auctionAt: number | undefined): string {
   if (auctionAt === undefined) return "";

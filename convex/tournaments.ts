@@ -33,6 +33,7 @@ import { scheduleTournamentPurge } from "./fileCleanup";
 import { assertImageUrl } from "./uploads";
 import { assertFitsOneTransaction, inChunks } from "./batch";
 import { claimLinkName } from "./tournamentLinks";
+import { scheduleAuctionReminder } from "./notifications";
 import {
   confirmsTournamentName,
   normalizeFooterText,
@@ -933,6 +934,7 @@ export const setAuctionTime = mutation({
     const previous = tournament.auctionAt ?? null;
     if (previous === args.auctionAt) return { success: true };
     await ctx.db.patch(args.tournamentId, { auctionAt: args.auctionAt ?? undefined, updatedAt: Date.now() });
+    await scheduleAuctionReminder(ctx, { ...tournament, auctionAt: args.auctionAt ?? undefined });
     await logAdminAction(ctx, {
       userId: owner._id,
       userEmail: owner.email,
@@ -941,6 +943,34 @@ export const setAuctionTime = mutation({
       targetId: args.tournamentId,
       previousData: { auctionAt: previous },
       newData: { auctionAt: args.auctionAt },
+      tournamentId: args.tournamentId,
+    });
+    return { success: true };
+  },
+});
+
+/**
+ * Switch the auction-day WhatsApp reminder off or back on (on by default).
+ * Back on schedules it again for the current auction time.
+ */
+export const setAuctionReminder = mutation({
+  args: { tournamentId: v.id("tournaments"), enabled: v.boolean() },
+  handler: async (ctx, args) => {
+    const tournament = await ctx.db.get(args.tournamentId);
+    if (!tournament) throw new ConvexError("Tournament not found");
+    const owner = await requireTournamentRole(ctx, args.tournamentId, OWNER_ONLY);
+    const previous = tournament.auctionReminderOff !== true;
+    if (previous === args.enabled) return { success: true };
+    await ctx.db.patch(args.tournamentId, { auctionReminderOff: args.enabled ? undefined : true, updatedAt: Date.now() });
+    if (args.enabled) await scheduleAuctionReminder(ctx, { ...tournament, auctionReminderOff: undefined });
+    await logAdminAction(ctx, {
+      userId: owner._id,
+      userEmail: owner.email,
+      action: "set_auction_reminder",
+      targetType: "tournament",
+      targetId: args.tournamentId,
+      previousData: { enabled: previous },
+      newData: { enabled: args.enabled },
       tournamentId: args.tournamentId,
     });
     return { success: true };

@@ -40,6 +40,13 @@ const FREE_FILTERS: Array<{ key: Status | 'all'; label: string }> = [
   { key: 'all', label: 'All' },
 ];
 const PAYMENT_LABEL = { razorpay: 'paid online', qr: 'paid by QR', offline: 'paying offline' } as const;
+const MESSAGE_KIND_LABEL = {
+  registration_received: 'Confirmation',
+  registration_approved: 'Approval',
+  auction_reminder: 'Auction day',
+  player_sold: 'Sold',
+} as const;
+
 const MESSAGE_STATUS = {
   queued: { label: 'sending', cls: 'bg-slate-800 text-slate-300' },
   sending: { label: 'sending', cls: 'bg-slate-800 text-slate-300' },
@@ -72,14 +79,19 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
   const messages = useQuery(api.notifications.listForTournament, canReview ? { tournamentId } : 'skip');
   const resendMessage = useMutation(api.notifications.resend);
   // WhatsApp messages per registration ("received", then "approved").
+  // Registration messages carry the registration; the auction-day reminder
+  // only the player, which an approved registration points to.
   const messagesByRegistration = useMemo(() => {
     const map = new Map<string, NonNullable<typeof messages>>();
+    const add = (key: string, m: NonNullable<typeof messages>[number]) => map.set(key, [...(map.get(key) ?? []), m]);
+    const registrationByPlayer = new Map<string, string>();
+    for (const r of rows ?? []) if (r.playerId) registrationByPlayer.set(r.playerId, r._id);
     for (const m of messages ?? []) {
-      if (!m.registrationId) continue;
-      map.set(m.registrationId, [...(map.get(m.registrationId) ?? []), m]);
+      if (m.registrationId) add(m.registrationId, m);
+      else if (m.kind === 'auction_reminder' && m.playerId && registrationByPlayer.has(m.playerId)) add(registrationByPlayer.get(m.playerId)!, m);
     }
     return map;
-  }, [messages]);
+  }, [messages, rows]);
   const labels = form?.labels ?? {};
   const approve = useMutation(api.registrations.approve);
   const reject = useMutation(api.registrations.reject);
@@ -288,7 +300,7 @@ export default function RegistrationsPage({ params }: { params: Promise<{ id: st
                     {(messagesByRegistration.get(r._id) ?? []).map((m) => (
                       <li key={m._id} className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${MESSAGE_STATUS[m.status].cls}`} title={m.lastError}>
                         <MessageCircle className="h-3 w-3" aria-hidden />
-                        {m.kind === 'registration_approved' ? 'Approval' : m.kind === 'registration_received' ? 'Confirmation' : 'Sold'}: {MESSAGE_STATUS[m.status].label}
+                        {MESSAGE_KIND_LABEL[m.kind]}: {MESSAGE_STATUS[m.status].label}
                         {m.status === 'failed' && canManage && (
                           <button
                             type="button"

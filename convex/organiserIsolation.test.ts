@@ -217,6 +217,8 @@ const MUTATIONS: Record<string, (as: Caller, fx: Fx) => Promise<unknown>> = {
   "tournaments:setRegistrationFee": (as, fx) => as.mutation(api.tournaments.setRegistrationFee, { tournamentId: fx.tA, fee: 0 }),
   "tournaments:setAuctionTime": (as, fx) =>
     as.mutation(api.tournaments.setAuctionTime, { tournamentId: fx.tA, auctionAt: Date.UTC(2027, 0, 10, 13, 30) }),
+  "tournaments:setAuctionReminder": (as, fx) =>
+    as.mutation(api.tournaments.setAuctionReminder, { tournamentId: fx.tA, enabled: false }),
   "tournaments:setOneRegistrationPerDevice": (as, fx) =>
     as.mutation(api.tournaments.setOneRegistrationPerDevice, { tournamentId: fx.tA, enabled: true }),
   "tournaments:setActive": (as, fx) => as.mutation(api.tournaments.setActive, { id: fx.tA, isActive: false }),
@@ -315,6 +317,7 @@ describe("auctioneer role", () => {
     "tournaments:deleteTournament",
     "tournamentLinks:setLinkName",
     "tournaments:setAuctionTime",
+    "tournaments:setAuctionReminder",
     "teams:create",
     "teams:setTeamPurses",
     "players:create",

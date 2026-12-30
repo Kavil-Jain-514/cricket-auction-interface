@@ -73,6 +73,7 @@ order (`templateFor` in `convex/notifications.ts`).
 | `registration_received` | Tournament name | Player name | | | | |
 | `registration_approved` | Tournament name | Player name | Auction time (`Sun 10 Jan 2027, 7:00 PM IST`, or `To be announced`) | Live auction link | | |
 | `player_sold` | Player name | Team name | Owner name | Captain name (or "—") | Sold price without ₹ (`1,50,000`) | Live auction link |
+| `auction_reminder` | Tournament name | Player name | Start time (`7:00 PM IST`) | Live auction link | | |
 
 The live auction link is `APP_URL/auction/<link name>` (the tournament id when
 it has no link name). It opens the auction once a room exists, and a waiting
@@ -124,15 +125,42 @@ We'll message you here when a team picks you.
 See all squads and share yours: {{6}}
 ```
 
-Footer for all three: `Marketing partner: MarketingZilla`.
+`auction_reminder`
+
+```
+⏰ *Bid11Pro | {{1}}*
+
+Hi {{2}}, the auction is today!
+
+📅 Starts: {{3}}
+📺 Watch live: {{4}}
+
+We'll message you here when a team picks you.
+```
+
+Footer for all four: `Marketing partner: MarketingZilla`.
+
+### Auction-day reminder
+
+`auction_reminder` goes 3 hours before the auction time set in Tournament
+settings (straight away when the time is set less than 3 hours ahead; never
+for a time already past). It goes to every player still in the pool (`pending`
+or `unsold`) who has a phone number and didn't decline WhatsApp, the same rule
+as `player_sold`, including players the organiser added. Changing the time
+schedules it for the new time; a player gets one reminder per auction time.
+Owners can switch it off with the "Auction-day WhatsApp reminder" box next to
+the auction time (`tournaments:setAuctionReminder`). It has no built-in
+campaign source: until `VARTALAAP_SOURCE_REMINDER` is set, each reminder fails
+with "VARTALAAP_SOURCE_REMINDER is not set" and can be resent from the
+Registrations page once it is.
 
 Each template is its own Vartalaap campaign with its own `source`
 ("API Broadcast : …"). Set a new campaign's source in
-`VARTALAAP_SOURCE_REGISTERED`, `VARTALAAP_SOURCE_APPROVED` or
-`VARTALAAP_SOURCE_SOLD`; without them the app uses the sources in
-`VARTALAAP_SOURCE`. To send under a different campaign name, set
+`VARTALAAP_SOURCE_REGISTERED`, `VARTALAAP_SOURCE_APPROVED`,
+`VARTALAAP_SOURCE_SOLD` or `VARTALAAP_SOURCE_REMINDER`; without them the app
+uses the sources in `VARTALAAP_SOURCE` (there is none for the reminder). To send under a different campaign name, set
 `WHATSAPP_TEMPLATE_REGISTERED`, `WHATSAPP_TEMPLATE_APPROVED` or
-`WHATSAPP_TEMPLATE_NAME` (player_sold).
+`WHATSAPP_TEMPLATE_REMINDER` or `WHATSAPP_TEMPLATE_NAME` (player_sold).
 
 **Switch over in one go.** The parameters must match the approved template
 exactly, so set the new campaign names and sources on a deployment at the
@@ -152,6 +180,7 @@ needed.
 | `WHATSAPP_DEFAULT_COUNTRY_CODE` | no | Default `91`, for bare 10-digit numbers |
 | `WHATSAPP_NOTIFICATIONS_ENABLED` | no | `false` stops every send |
 | `WHATSAPP_PROVIDER` | no | `log` (development): log instead of sending |
+| `VARTALAAP_SOURCE_REMINDER` | for the reminder | The `auction_reminder` campaign's `source` |
 | `VARTALAAP_SOURCE_REGISTERED` / `_APPROVED` / `_SOLD` | no | The campaign's `source` (above) |
 | `WHATSAPP_TEMPLATE_*` | no | Campaign name overrides (above) |
 | `APP_URL` | no | Site used in links; default `https://bid11pro.kaviljain.com` |
