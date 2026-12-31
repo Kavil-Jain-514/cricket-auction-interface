@@ -52,6 +52,7 @@ interface TournamentSettingsModalProps {
     slug?: string;
     /** When the auction starts (tournaments:setAuctionTime). */
     auctionAt?: number;
+    auctionReminderOff?: boolean;
     sponsors?: Array<{ name: string; type?: string; logoUrl?: string }>;
     settings: {
       basePurse: number;
@@ -319,7 +320,11 @@ export function TournamentSettingsModal({
             <Input id="footerText" value={formData.footerText} onChange={(e) => patch({ footerText: e.target.value })} placeholder="e.g., Hosted by Sunrise Cricket Club" maxLength={120} className={formInputCls} />
           </Field>
           <LinkNameEditor tournamentId={tournamentId} slug={currentSettings.slug} />
-          <AuctionTimeEditor tournamentId={tournamentId} auctionAt={currentSettings.auctionAt} />
+          <AuctionTimeEditor
+            tournamentId={tournamentId}
+            auctionAt={currentSettings.auctionAt}
+            reminderOff={currentSettings.auctionReminderOff}
+          />
           <Field
             label="Tournament type"
             htmlFor="format"

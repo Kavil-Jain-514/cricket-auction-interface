@@ -101,9 +101,9 @@ describe("WhatsApp outbox", () => {
     const body = JSON.parse(init.body as string);
     expect(body).toMatchObject({
       apiKey: "test-key",
-      campaignName: "player_sold",
+      campaignName: "player_sold_v2",
       userName: "MarketingZilla",
-      source: "API Broadcast : 532a0fe6-1303-46ae-8a46-62acc416b37e",
+      source: "API Broadcast : 8c6b8113-ab08-4325-8278-21fc4e05ebb5",
     });
     expect(body.destination).toMatch(/^\+\d+$/);
     // name, team, owner, captain, price (the template writes the ₹), squads link

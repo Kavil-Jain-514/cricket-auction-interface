@@ -32,7 +32,7 @@ import {
 import { logAdminAction, OWNER_ONLY, requireAdmin, REVIEW_REGISTRATIONS, requireTournamentRole } from "./auth";
 import { formatRupees } from "./bidRules";
 import { appUrl } from "./emails";
-import { formatAuctionTime } from "../lib/indiaTime";
+import { formatAuctionClock, formatAuctionTime } from "../lib/indiaTime";
 
 /**
  * A raw phone number as E.164 digits (no leading "+"), for WhatsApp. Not
@@ -177,6 +177,7 @@ async function enqueue(
   ctx: MutationCtx,
   row: Pick<Doc<"notifications">, "kind" | "dedupeKey" | "tournamentId" | "payload"> &
     Partial<Pick<Doc<"notifications">, "playerId" | "registrationId">>,
+  { kick = true }: { kick?: boolean } = {},
 ): Promise<Id<"notifications"> | null> {
   const existing = await ctx.db
     .query("notifications")
@@ -186,7 +187,7 @@ async function enqueue(
   const now = Date.now();
   const id = await ctx.db.insert("notifications", { ...row, status: "queued", attempts: 0, nextAttemptAt: now, createdAt: now });
   // Only a new scheduler entry: no shared row is read or written here.
-  await ctx.scheduler.runAfter(NOTIFY_KICK_DELAY_MS, internal.notifications.kick, {});
+  if (kick) await ctx.scheduler.runAfter(NOTIFY_KICK_DELAY_MS, internal.notifications.kick, {});
   return id;
 }
 
@@ -251,6 +252,78 @@ export async function enqueueRegistrationNotification(
     },
   });
 }
+
+/** The auction-day reminder goes this long before the auction starts. */
+export const REMINDER_LEAD_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * Schedule the auction-day reminder for the tournament's current auction
+ * time: REMINDER_LEAD_MS before it, or now when that has passed but the
+ * auction hasn't started. The job carries the time it was scheduled for and
+ * does nothing if the time has changed since, so an earlier job needs no
+ * cancelling; dedupe keys stop a second send for the same time.
+ */
+export async function scheduleAuctionReminder(ctx: MutationCtx, tournament: Doc<"tournaments">): Promise<void> {
+  const { auctionAt } = tournament;
+  if (auctionAt === undefined || tournament.auctionReminderOff || tournament.status === "completed") return;
+  const now = Date.now();
+  if (auctionAt <= now) return;
+  await ctx.scheduler.runAt(Math.max(now, auctionAt - REMINDER_LEAD_MS), internal.notifications.sendAuctionReminders, {
+    tournamentId: tournament._id,
+    auctionAt,
+  });
+}
+
+/**
+ * Queue "the auction is today" for every player still in the pool (pending
+ * or unsold) with a phone number who didn't decline WhatsApp, the same rule
+ * as the sold message.
+ */
+export const sendAuctionReminders = internalMutation({
+  args: { tournamentId: v.id("tournaments"), auctionAt: v.number() },
+  handler: async (ctx, args): Promise<{ queued: number }> => {
+    const tournament = await ctx.db.get(args.tournamentId);
+    if (
+      !tournament ||
+      tournament.auctionAt !== args.auctionAt ||
+      tournament.auctionReminderOff ||
+      tournament.status === "completed"
+    ) {
+      return { queued: 0 };
+    }
+    const link = auctionLink(tournament);
+    let queued = 0;
+    for (const status of ["pending", "unsold"] as const) {
+      const players = await ctx.db
+        .query("players")
+        .withIndex("by_tournament_status", (q) => q.eq("tournamentId", tournament._id).eq("auctionStatus", status))
+        .collect();
+      for (const player of players) {
+        if (!player.phoneNumber?.trim() || player.consentWhatsApp === false) continue;
+        const id = await enqueue(
+          ctx,
+          {
+            kind: "auction_reminder",
+            dedupeKey: `reminder:${player._id}:${args.auctionAt}`,
+            tournamentId: tournament._id,
+            playerId: player._id,
+            payload: {
+              playerName: player.name,
+              phoneNumber: player.phoneNumber,
+              tournamentName: tournament.name,
+              auctionAt: args.auctionAt,
+              link,
+            },
+          },
+          { kick: false },
+        );
+        if (id) queued++;
+      }
+    }
+    if (queued > 0) await ctx.scheduler.runAfter(NOTIFY_KICK_DELAY_MS, internal.notifications.kick, {});
+    return { queued };
+  },
+});
 
 /** The tournament's live auction page, by its link name when it has one. */
 export function auctionLink(tournament: Doc<"tournaments">): string {
@@ -341,9 +414,10 @@ export const VARTALAAP_SEND_URL = "https://api.vartalaap.io/api/v2/broadcast/api
  * _REGISTERED / _APPROVED instead of changing the code.
  */
 const VARTALAAP_SOURCE: Record<Kind, { env: string; fallback: string }> = {
-  player_sold: { env: "VARTALAAP_SOURCE_SOLD", fallback: "API Broadcast : 532a0fe6-1303-46ae-8a46-62acc416b37e" },
-  registration_received: { env: "VARTALAAP_SOURCE_REGISTERED", fallback: "API Broadcast : 75da8c27-7570-4c8a-979b-444a60be2201" },
-  registration_approved: { env: "VARTALAAP_SOURCE_APPROVED", fallback: "API Broadcast : d2b4f2af-fb4b-4822-8b76-8771475ed7c4" },
+  player_sold: { env: "VARTALAAP_SOURCE_SOLD", fallback: "API Broadcast : 8c6b8113-ab08-4325-8278-21fc4e05ebb5" },
+  registration_received: { env: "VARTALAAP_SOURCE_REGISTERED", fallback: "API Broadcast : 33631cf8-ece4-448e-b17f-8856a473415c" },
+  registration_approved: { env: "VARTALAAP_SOURCE_APPROVED", fallback: "API Broadcast : bf0b3528-8a36-4e1d-b47a-1f83479f05df" },
+  auction_reminder: { env: "VARTALAAP_SOURCE_REMINDER", fallback: "API Broadcast : 2fae60e8-a7f7-4a8d-a2dd-6a52f80f19b3" },
 };
 
 function vartalaapSource(kind: Kind): string {
@@ -432,7 +506,7 @@ export function templateFor(kind: Kind, payload: Payload): { name: string; param
   if (kind === "player_sold") {
     const p = payload as SoldPayload;
     return {
-      name: process.env.WHATSAPP_TEMPLATE_NAME ?? "player_sold",
+      name: process.env.WHATSAPP_TEMPLATE_NAME ?? "player_sold_v2",
       // The template writes "₹{{5}}", so the price goes without the sign.
       params: [
         p.playerName,
@@ -444,15 +518,22 @@ export function templateFor(kind: Kind, payload: Payload): { name: string; param
       ],
     };
   }
+  if (kind === "auction_reminder") {
+    const p = payload as RegistrationPayload;
+    return {
+      name: process.env.WHATSAPP_TEMPLATE_REMINDER ?? "auction_reminder",
+      params: [p.tournamentName, p.playerName, p.auctionAt === undefined ? "Today" : formatAuctionClock(p.auctionAt), p.link ?? appUrl()],
+    };
+  }
   if (kind === "registration_received") {
     return {
-      name: process.env.WHATSAPP_TEMPLATE_REGISTERED ?? "registration_received",
+      name: process.env.WHATSAPP_TEMPLATE_REGISTERED ?? "registration_received_v2",
       params: [payload.tournamentName, payload.playerName],
     };
   }
   const p = payload as RegistrationPayload;
   return {
-    name: process.env.WHATSAPP_TEMPLATE_APPROVED ?? "registration_approved",
+    name: process.env.WHATSAPP_TEMPLATE_APPROVED ?? "registration_approved_v2",
     params: [p.tournamentName, p.playerName, formatAuctionTime(p.auctionAt), p.link ?? appUrl()],
   };
 }
