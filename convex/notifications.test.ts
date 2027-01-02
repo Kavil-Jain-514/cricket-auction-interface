@@ -74,19 +74,17 @@ const outbox = (t: ReturnType<typeof convexTest>) => t.run((ctx) => ctx.db.query
 
 beforeEach(() => {
   vi.useFakeTimers();
-  process.env.WHATSAPP_PHONE_NUMBER_ID = "pn";
-  process.env.WHATSAPP_ACCESS_TOKEN = "tok";
+  process.env.VARTALAAP_API_KEY = "test-key";
 });
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  delete process.env.WHATSAPP_PHONE_NUMBER_ID;
-  delete process.env.WHATSAPP_ACCESS_TOKEN;
+  delete process.env.VARTALAAP_API_KEY;
 });
 
 describe("WhatsApp outbox", () => {
-  test("a sale queues one message, and the worker sends it", async () => {
-    const fetchMock = vi.fn(async () => Response.json({ messages: [{ id: "wamid.1" }] }));
+  test("a sale queues one message, and the worker sends it to Vartalaap's player_sold campaign", async () => {
+    const fetchMock = vi.fn(async () => Response.json({ success: "true", submitted_message_id: "v.1" }));
     vi.stubGlobal("fetch", fetchMock);
     const t = convexTest(schema, modules);
     const { roomId } = await setup(t);
@@ -96,12 +94,26 @@ describe("WhatsApp outbox", () => {
 
     const rows = await outbox(t);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ status: "sent", attempts: 1 });
+    expect(rows[0]).toMatchObject({ status: "sent", attempts: 1, messageId: "v.1" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.vartalaap.io/api/v2/broadcast/api/send");
+    const body = JSON.parse(init.body as string);
+    expect(body).toMatchObject({
+      apiKey: "test-key",
+      campaignName: "player_sold_v2",
+      userName: "MarketingZilla",
+      source: "API Broadcast : 8c6b8113-ab08-4325-8278-21fc4e05ebb5",
+    });
+    expect(body.destination).toMatch(/^\+\d+$/);
+    // name, team, owner, captain, price (the template writes the ₹), squads link
+    expect(body.templateParams).toHaveLength(6);
+    expect(body.templateParams[4]).toBe("1,00,000");
+    expect(body.templateParams[5]).toMatch(/^https:\/\/bid11pro\.kaviljain\.com\/auction\/[a-z0-9-]+$/);
   });
 
   test("selling the same player to the same team again (e.g. after a restart) does not message twice", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ messages: [{ id: "wamid.1" }] })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: "true", submitted_message_id: "v.1" })));
     const t = convexTest(schema, modules);
     const { roomId, playerId, teamId } = await setup(t);
     await sell(t, roomId);

@@ -90,8 +90,8 @@ export default function PrivacyPage() {
         <Section title="WhatsApp messages">
           <p>
             We send WhatsApp messages only if you ticked the WhatsApp box on the registration form. They are sent
-            through the WhatsApp Business Platform run by Meta, and they are about your registration and auction result
-            only.
+            through Vartalaap, our WhatsApp messaging provider, on the WhatsApp Business Platform run by Meta, and they
+            are about your registration and auction result only.
           </p>
           <p>
             Reply <strong>STOP</strong> at any time and we will not message you again. Reply <strong>START</strong> to
@@ -123,7 +123,7 @@ export default function PrivacyPage() {
               <strong>Razorpay</strong>: payments
             </li>
             <li>
-              <strong>Meta (WhatsApp Business Platform)</strong>: WhatsApp messages
+              <strong>Vartalaap and Meta (WhatsApp Business Platform)</strong>: WhatsApp messages
             </li>
             <li>
               <strong>Resend</strong>: emails

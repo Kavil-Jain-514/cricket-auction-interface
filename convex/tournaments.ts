@@ -32,6 +32,8 @@ import { takeSnapshot } from "./snapshots";
 import { scheduleTournamentPurge } from "./fileCleanup";
 import { assertImageUrl } from "./uploads";
 import { assertFitsOneTransaction, inChunks } from "./batch";
+import { claimLinkName } from "./tournamentLinks";
+import { scheduleAuctionReminder } from "./notifications";
 import {
   confirmsTournamentName,
   normalizeFooterText,
@@ -123,6 +125,8 @@ export const create = mutation({
       role: "owner",
       createdAt: Date.now(),
     });
+    // Its readable link: /register/<name>, /auction/<name>, …
+    await claimLinkName(ctx, tournamentId, args.name);
 
     return tournamentId;
   },
@@ -914,6 +918,66 @@ export const setRegistrationFee = mutation({
 });
 
 /**
+ * Set or clear when the auction starts (ms since epoch). The "registration
+ * approved" WhatsApp message tells players this time; null clears it.
+ */
+export const setAuctionTime = mutation({
+  args: { tournamentId: v.id("tournaments"), auctionAt: v.union(v.number(), v.null()) },
+  handler: async (ctx, args) => {
+    const tournament = await ctx.db.get(args.tournamentId);
+    if (!tournament) throw new ConvexError("Tournament not found");
+    const owner = await requireTournamentRole(ctx, args.tournamentId, OWNER_ONLY);
+    if (tournament.status === "completed") throw new ConvexError("This tournament is completed, so its auction time can't change.");
+    if (args.auctionAt !== null && (!Number.isSafeInteger(args.auctionAt) || args.auctionAt < 0)) {
+      throw new ConvexError("Choose a valid auction date and time.");
+    }
+    const previous = tournament.auctionAt ?? null;
+    if (previous === args.auctionAt) return { success: true };
+    await ctx.db.patch(args.tournamentId, { auctionAt: args.auctionAt ?? undefined, updatedAt: Date.now() });
+    await scheduleAuctionReminder(ctx, { ...tournament, auctionAt: args.auctionAt ?? undefined });
+    await logAdminAction(ctx, {
+      userId: owner._id,
+      userEmail: owner.email,
+      action: "set_auction_time",
+      targetType: "tournament",
+      targetId: args.tournamentId,
+      previousData: { auctionAt: previous },
+      newData: { auctionAt: args.auctionAt },
+      tournamentId: args.tournamentId,
+    });
+    return { success: true };
+  },
+});
+
+/**
+ * Switch the auction-day WhatsApp reminder off or back on (on by default).
+ * Back on schedules it again for the current auction time.
+ */
+export const setAuctionReminder = mutation({
+  args: { tournamentId: v.id("tournaments"), enabled: v.boolean() },
+  handler: async (ctx, args) => {
+    const tournament = await ctx.db.get(args.tournamentId);
+    if (!tournament) throw new ConvexError("Tournament not found");
+    const owner = await requireTournamentRole(ctx, args.tournamentId, OWNER_ONLY);
+    const previous = tournament.auctionReminderOff !== true;
+    if (previous === args.enabled) return { success: true };
+    await ctx.db.patch(args.tournamentId, { auctionReminderOff: args.enabled ? undefined : true, updatedAt: Date.now() });
+    if (args.enabled) await scheduleAuctionReminder(ctx, { ...tournament, auctionReminderOff: undefined });
+    await logAdminAction(ctx, {
+      userId: owner._id,
+      userEmail: owner.email,
+      action: "set_auction_reminder",
+      targetType: "tournament",
+      targetId: args.tournamentId,
+      previousData: { enabled: previous },
+      newData: { enabled: args.enabled },
+      tournamentId: args.tournamentId,
+    });
+    return { success: true };
+  },
+});
+
+/**
  * Allow one registration per device (browser) on the public form, or not.
  * Owners only, like the fee. Not locked while live. Off by default, so
  * captains and parents can still register several players from one phone.
@@ -1005,7 +1069,7 @@ export const deleteTournament = mutation({
     const admin = await requireTournamentRole(ctx, args.id, OWNER_ONLY);
 
     // Fetch all related data in parallel
-    const [teams, players, auctionRooms, groupDraws, staff, registrations, registrationOrders, formVersions, teamRequests, notifications, emails] = await Promise.all([
+    const [teams, players, auctionRooms, groupDraws, staff, registrations, registrationOrders, formVersions, teamRequests, notifications, emails, linkNames] = await Promise.all([
       ctx.db
         .query("teams")
         .withIndex("by_tournament", (q) => q.eq("tournamentId", args.id))
@@ -1056,6 +1120,10 @@ export const deleteTournament = mutation({
         .collect(),
       ctx.db
         .query("emails")
+        .withIndex("by_tournament", (q) => q.eq("tournamentId", args.id))
+        .collect(),
+      ctx.db
+        .query("tournamentSlugs")
         .withIndex("by_tournament", (q) => q.eq("tournamentId", args.id))
         .collect(),
     ]);
@@ -1113,7 +1181,7 @@ export const deleteTournament = mutation({
 
     // Refuse before the snapshot rather than fail part-way (PERF-004).
     assertFitsOneTransaction(
-      [teams, players, auctionRooms, groupDraws, staff, registrations, registrationOrders, formVersions, teamRequests, notifications, emails]
+      [teams, players, auctionRooms, groupDraws, staff, registrations, registrationOrders, formVersions, teamRequests, notifications, emails, linkNames]
         .reduce((n, rows) => n + rows.length, 0) +
         roomRelated.flat(2).length +
         teamRelated.flat(2).length,
@@ -1167,6 +1235,7 @@ export const deleteTournament = mutation({
     await deleteInChunks(teamRequests);
     await deleteInChunks(notifications); // they hold phone numbers
     await deleteInChunks(emails); // and these, email addresses
+    await deleteInChunks(linkNames); // its link names become free again
 
     // 2. Mid-level: group draws, players, teams, auction rooms
     await deleteInChunks(groupDraws);

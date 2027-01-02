@@ -15,10 +15,13 @@ import { TeamPursesPanel } from '@/components/teams/TeamPursesPanel';
 import { InviteTeamOwnersModal } from '@/components/teams/InviteTeamOwnersModal';
 import { downloadTeamPhotosPdf } from '@/lib/generateTeamPhotosPdf';
 import { useTournamentRole } from '@/hooks/useTournamentRole';
+import { useLinkSegment } from '@/hooks/useLinkSegment';
 
 export default function TeamsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const tournamentId = id as Id<"tournaments">;
+  // The link name in the address bar (or the id), for this page's links.
+  const linkName = useLinkSegment('tournament', tournamentId);
   const [showAddForm, setShowAddForm] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const [downloadingPhotos, setDownloadingPhotos] = useState(false);
@@ -55,7 +58,7 @@ export default function TeamsPage({ params }: { params: Promise<{ id: string }> 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
         {/* Header */}
         <div className="mb-6 sm:mb-8">
-          <Link href={`/tournament/${tournamentId}`} className="inline-flex items-center gap-2 text-slate-400 hover:text-white transition mb-4 min-h-11 touch-target">
+          <Link href={`/tournament/${linkName}`} className="inline-flex items-center gap-2 text-slate-400 hover:text-white transition mb-4 min-h-11 touch-target">
             <ArrowLeft className="w-5 h-5" />
             <span>Back to Tournament</span>
           </Link>

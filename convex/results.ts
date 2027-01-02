@@ -71,6 +71,7 @@ export const getPublicResults = query({
       tournament: {
         _id: tournament._id,
         name: tournament.name,
+        slug: tournament.slug,
         logoUrl: tournament.logoUrl,
         basePurse: tournament.settings.basePurse,
         completedAt: tournament.updatedAt,

@@ -5,6 +5,7 @@ import { use, useSyncExternalStore } from 'react';
 import { useQuery } from 'convex/react';
 import { api } from '@/convex/_generated/api';
 import { AuctionQrScreen, auctionViewerUrl } from '@/components/auction/AuctionQrScreen';
+import { useLinkSegment } from '@/hooks/useLinkSegment';
 
 interface QrPageProps {
   params: Promise<{ roomId: string }>;
@@ -21,6 +22,8 @@ const noSubscribe = () => () => {};
  */
 export default function AuctionQrPage({ params, searchParams }: QrPageProps) {
   const { roomId } = use(params);
+  // The link as the address bar shows it: the tournament's link name when it has one.
+  const auctionLink = useLinkSegment('auction', roomId);
   const { tournament } = use(searchParams);
   // getBranding checks the id itself: a mangled one just shows no branding.
   const tournamentId = typeof tournament === 'string' && tournament ? tournament : null;
@@ -30,7 +33,7 @@ export default function AuctionQrPage({ params, searchParams }: QrPageProps) {
   if (!origin) return null;
   return (
     <AuctionQrScreen
-      url={auctionViewerUrl(origin, roomId)}
+      url={auctionViewerUrl(origin, auctionLink)}
       tournament={branding ? { name: branding.name, logoUrl: branding.logoUrl } : null}
     />
   );

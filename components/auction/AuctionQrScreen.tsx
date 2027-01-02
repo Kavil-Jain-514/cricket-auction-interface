@@ -7,9 +7,12 @@ import { Button } from '@/components/ui/button';
 import { ImgWithFallback } from '@/components/ui/img-with-fallback';
 import { getErrorMessage } from '@/lib/utils';
 
-/** The public auction page for a room: what the QR code and "Copy link" share. */
-export function auctionViewerUrl(origin: string, roomId: string): string {
-  return `${origin}/auction/${roomId}`;
+/**
+ * The public auction page: what the QR code and "Copy link" share. `link` is
+ * the tournament's link name, or the room id for a tournament without one.
+ */
+export function auctionViewerUrl(origin: string, link: string): string {
+  return `${origin}/auction/${link}`;
 }
 
 /**

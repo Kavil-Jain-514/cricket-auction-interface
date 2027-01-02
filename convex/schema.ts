@@ -136,6 +136,17 @@ export default defineSchema({
     isActive: v.optional(v.boolean()),
     startDate: v.optional(v.number()),
     endDate: v.optional(v.number()),
+    // Readable link name: /register/<slug>, /auction/<slug>, /results/<slug>,
+    // /tournament/<slug> (convex/tournamentLinks.ts). Set on create; absent
+    // on tournaments from before link names until backfillLinkNames runs.
+    slug: v.optional(v.string()),
+    // When the auction starts (ms since epoch), set by the owner with
+    // tournaments:setAuctionTime. Shown in the "registration approved"
+    // WhatsApp message; absent means "To be announced".
+    auctionAt: v.optional(v.number()),
+    // true = the owner switched off the auction-day WhatsApp reminder
+    // (tournaments:setAuctionReminder). Absent means it is sent.
+    auctionReminderOff: v.optional(v.boolean()),
     // Denormalized player-status counts, maintained on the write side by
     // syncTournamentAuctionCounts (convex/auctionCounts.ts) so the hot
     // getAuctionRoster fan-out doesn't have to scan the players table.
@@ -388,8 +399,14 @@ export default defineSchema({
   // double click never messages twice. A worker sends, retries with backoff
   // up to MAX_ATTEMPTS, and never touches the sale or registration itself.
   notifications: defineTable({
-    kind: v.union(v.literal("player_sold"), v.literal("registration_received"), v.literal("registration_approved")),
-    // "sold:<playerId>:<teamId>", "registered:<registrationId>", "approved:<registrationId>"
+    kind: v.union(
+      v.literal("player_sold"),
+      v.literal("registration_received"),
+      v.literal("registration_approved"),
+      v.literal("auction_reminder"), // auction day, 3 hours before the start
+    ),
+    // "sold:<playerId>:<teamId>", "registered:<registrationId>", "approved:<registrationId>",
+    // "reminder:<playerId>:<auctionAt>"
     dedupeKey: v.string(),
     tournamentId: v.id("tournaments"),
     playerId: v.optional(v.id("players")), // absent for "registration_received"
@@ -403,8 +420,19 @@ export default defineSchema({
         ownerName: v.string(),
         captainName: v.optional(v.string()),
         soldPrice: v.number(),
+        // The tournament's live auction page ("See all squads"). Absent on
+        // rows queued before the link was part of the message.
+        link: v.optional(v.string()),
       }),
-      v.object({ playerName: v.string(), phoneNumber: v.string(), tournamentName: v.string() }),
+      v.object({
+        playerName: v.string(),
+        phoneNumber: v.string(),
+        tournamentName: v.string(),
+        // For "registration_approved" and "auction_reminder": when the auction
+        // starts and where to watch it live, as they were when queued.
+        auctionAt: v.optional(v.number()),
+        link: v.optional(v.string()),
+      }),
     ),
     status: v.union(
       v.literal("queued"),
@@ -477,8 +505,19 @@ export default defineSchema({
     .index("by_status_next", ["status", "nextAttemptAt"])
     .index("by_tournament", ["tournamentId"]),
 
-  // Numbers that replied STOP to our WhatsApp messages (E.164 digits). Never
-  // messaged again until they reply START.
+  // Every link name a tournament has had, current and earlier, so old links
+  // keep working (convex/tournamentLinks.ts). One row per slug; a slug is
+  // never reused by another tournament until its own is deleted.
+  tournamentSlugs: defineTable({
+    slug: v.string(),
+    tournamentId: v.id("tournaments"),
+    createdAt: v.number(),
+  })
+    .index("by_slug", ["slug"])
+    .index("by_tournament", ["tournamentId"]),
+
+  // Numbers that replied STOP to our WhatsApp messages under the earlier Meta
+  // setup (E.164 digits). Never messaged again. Opt-outs now live in Vartalaap.
   whatsappOptOuts: defineTable({
     phone: v.string(),
     at: v.number(),

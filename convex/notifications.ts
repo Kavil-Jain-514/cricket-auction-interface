@@ -10,11 +10,13 @@
 // Outbox (AUDIT 2026-10 P1-14): the sale or registration only inserts a row
 // in its own transaction, so a messaging problem can never touch it.
 // processQueue sends at most BATCH_SIZE a second through a
-// NotificationProvider (Meta Cloud API, or a log-only one for development),
+// NotificationProvider (Vartalaap, or a log-only one for development),
 // retries with backoff up to MAX_ATTEMPTS, and reclaims rows a crashed run
 // left in "sending". One row per event and person (dedupeKey), so nothing is
-// ever sent twice. The signed webhook in http.ts marks rows delivered and
-// records STOP/START replies (whatsappOptOuts). Phone numbers are masked in logs.
+// ever sent twice. Vartalaap sends no delivery receipts here, so a row ends at
+// "sent". Numbers that replied STOP under the earlier Meta setup
+// (whatsappOptOuts) are still never messaged. Phone numbers and the API key
+// are kept out of logs.
 
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -29,6 +31,8 @@ import {
 } from "./_generated/server";
 import { logAdminAction, OWNER_ONLY, requireAdmin, REVIEW_REGISTRATIONS, requireTournamentRole } from "./auth";
 import { formatRupees } from "./bidRules";
+import { appUrl } from "./emails";
+import { formatAuctionClock, formatAuctionTime } from "../lib/indiaTime";
 
 /**
  * A raw phone number as E.164 digits (no leading "+"), for WhatsApp. Not
@@ -58,7 +62,7 @@ export function toE164(
 export { formatRupees };
 
 const MAX_ATTEMPTS = 5;
-/** Messages per batch, and the gap between batches: 10 a second, far below Meta's per-number throughput. */
+/** Messages per batch, and the gap between batches: 10 a second, far below WhatsApp's per-number throughput. */
 export const NOTIFY_BATCH_SIZE = 10;
 export const NOTIFY_BATCH_INTERVAL_MS = 1000;
 const BATCH_SIZE = NOTIFY_BATCH_SIZE;
@@ -78,6 +82,7 @@ const LEASE_NAME = "whatsapp";
 type Kind = Doc<"notifications">["kind"];
 type Payload = Doc<"notifications">["payload"];
 type SoldPayload = Extract<Payload, { soldPrice: number }>;
+type RegistrationPayload = Exclude<Payload, SoldPayload>;
 
 const defaultCountryCode = () => process.env.WHATSAPP_DEFAULT_COUNTRY_CODE ?? "91";
 
@@ -172,6 +177,7 @@ async function enqueue(
   ctx: MutationCtx,
   row: Pick<Doc<"notifications">, "kind" | "dedupeKey" | "tournamentId" | "payload"> &
     Partial<Pick<Doc<"notifications">, "playerId" | "registrationId">>,
+  { kick = true }: { kick?: boolean } = {},
 ): Promise<Id<"notifications"> | null> {
   const existing = await ctx.db
     .query("notifications")
@@ -181,7 +187,7 @@ async function enqueue(
   const now = Date.now();
   const id = await ctx.db.insert("notifications", { ...row, status: "queued", attempts: 0, nextAttemptAt: now, createdAt: now });
   // Only a new scheduler entry: no shared row is read or written here.
-  await ctx.scheduler.runAfter(NOTIFY_KICK_DELAY_MS, internal.notifications.kick, {});
+  if (kick) await ctx.scheduler.runAfter(NOTIFY_KICK_DELAY_MS, internal.notifications.kick, {});
   return id;
 }
 
@@ -215,6 +221,7 @@ export async function enqueueSoldNotification(
       ownerName: team.ownerName,
       captainName: team.captainName,
       soldPrice: args.soldPrice,
+      link: auctionLink(tournament),
     },
   });
 }
@@ -237,8 +244,90 @@ export async function enqueueRegistrationNotification(
     tournamentId: tournament._id,
     registrationId: registration._id,
     playerId: args.playerId,
-    payload: { playerName: registration.name, phoneNumber: registration.phoneNumber, tournamentName: tournament.name },
+    payload: {
+      playerName: registration.name,
+      phoneNumber: registration.phoneNumber,
+      tournamentName: tournament.name,
+      ...(kind === "registration_approved" ? { auctionAt: tournament.auctionAt, link: auctionLink(tournament) } : {}),
+    },
   });
+}
+
+/** The auction-day reminder goes this long before the auction starts. */
+export const REMINDER_LEAD_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * Schedule the auction-day reminder for the tournament's current auction
+ * time: REMINDER_LEAD_MS before it, or now when that has passed but the
+ * auction hasn't started. The job carries the time it was scheduled for and
+ * does nothing if the time has changed since, so an earlier job needs no
+ * cancelling; dedupe keys stop a second send for the same time.
+ */
+export async function scheduleAuctionReminder(ctx: MutationCtx, tournament: Doc<"tournaments">): Promise<void> {
+  const { auctionAt } = tournament;
+  if (auctionAt === undefined || tournament.auctionReminderOff || tournament.status === "completed") return;
+  const now = Date.now();
+  if (auctionAt <= now) return;
+  await ctx.scheduler.runAt(Math.max(now, auctionAt - REMINDER_LEAD_MS), internal.notifications.sendAuctionReminders, {
+    tournamentId: tournament._id,
+    auctionAt,
+  });
+}
+
+/**
+ * Queue "the auction is today" for every player still in the pool (pending
+ * or unsold) with a phone number who didn't decline WhatsApp, the same rule
+ * as the sold message.
+ */
+export const sendAuctionReminders = internalMutation({
+  args: { tournamentId: v.id("tournaments"), auctionAt: v.number() },
+  handler: async (ctx, args): Promise<{ queued: number }> => {
+    const tournament = await ctx.db.get(args.tournamentId);
+    if (
+      !tournament ||
+      tournament.auctionAt !== args.auctionAt ||
+      tournament.auctionReminderOff ||
+      tournament.status === "completed"
+    ) {
+      return { queued: 0 };
+    }
+    const link = auctionLink(tournament);
+    let queued = 0;
+    for (const status of ["pending", "unsold"] as const) {
+      const players = await ctx.db
+        .query("players")
+        .withIndex("by_tournament_status", (q) => q.eq("tournamentId", tournament._id).eq("auctionStatus", status))
+        .collect();
+      for (const player of players) {
+        if (!player.phoneNumber?.trim() || player.consentWhatsApp === false) continue;
+        const id = await enqueue(
+          ctx,
+          {
+            kind: "auction_reminder",
+            dedupeKey: `reminder:${player._id}:${args.auctionAt}`,
+            tournamentId: tournament._id,
+            playerId: player._id,
+            payload: {
+              playerName: player.name,
+              phoneNumber: player.phoneNumber,
+              tournamentName: tournament.name,
+              auctionAt: args.auctionAt,
+              link,
+            },
+          },
+          { kick: false },
+        );
+        if (id) queued++;
+      }
+    }
+    if (queued > 0) await ctx.scheduler.runAfter(NOTIFY_KICK_DELAY_MS, internal.notifications.kick, {});
+    return { queued };
+  },
+});
+
+/** The tournament's live auction page, by its link name when it has one. */
+export function auctionLink(tournament: Doc<"tournaments">): string {
+  return `${appUrl()}/auction/${tournament.slug ?? tournament._id}`;
 }
 
 /**
@@ -308,42 +397,84 @@ export const recordResult = internalMutation({
 type SendResult = { outcome: "sent" | "skipped" | "error"; detail?: string };
 
 /**
- * Where messages go. The Meta Cloud API in production; a log-only provider
- * (WHATSAPP_PROVIDER=log) for local development, which sends nothing.
+ * Where messages go. Vartalaap (MarketingZilla) in production; a log-only
+ * provider (WHATSAPP_PROVIDER=log) for local development, which sends nothing.
+ * `to` is E.164 digits without the "+".
  */
 export interface NotificationProvider {
-  send(to: string, template: { name: string; params: string[] }): Promise<SendResult>;
+  send(to: string, template: { name: string; params: string[] }, kind: Kind): Promise<SendResult>;
 }
 
-const metaCloudProvider = (phoneNumberId: string, accessToken: string): NotificationProvider => ({
-  async send(to, template) {
-    const graphVersion = process.env.WHATSAPP_GRAPH_VERSION ?? "v21.0";
-    const language = process.env.WHATSAPP_TEMPLATE_LANG ?? "en";
+/** Vartalaap's API campaign send endpoint (one approved template per campaign). */
+export const VARTALAAP_SEND_URL = "https://api.vartalaap.io/api/v2/broadcast/api/send";
+
+/**
+ * The "source" Vartalaap issued for each message's API campaign. A new
+ * campaign gets a new source: set it in VARTALAAP_SOURCE_SOLD /
+ * _REGISTERED / _APPROVED instead of changing the code.
+ */
+const VARTALAAP_SOURCE: Record<Kind, { env: string; fallback: string }> = {
+  player_sold: { env: "VARTALAAP_SOURCE_SOLD", fallback: "API Broadcast : 8c6b8113-ab08-4325-8278-21fc4e05ebb5" },
+  registration_received: { env: "VARTALAAP_SOURCE_REGISTERED", fallback: "API Broadcast : 33631cf8-ece4-448e-b17f-8856a473415c" },
+  registration_approved: { env: "VARTALAAP_SOURCE_APPROVED", fallback: "API Broadcast : bf0b3528-8a36-4e1d-b47a-1f83479f05df" },
+  auction_reminder: { env: "VARTALAAP_SOURCE_REMINDER", fallback: "API Broadcast : 2fae60e8-a7f7-4a8d-a2dd-6a52f80f19b3" },
+};
+
+function vartalaapSource(kind: Kind): string {
+  const { env, fallback } = VARTALAAP_SOURCE[kind];
+  return process.env[env]?.trim() || fallback;
+}
+
+/** The id Vartalaap gives an accepted message, when its answer carries one. */
+function vartalaapMessageId(data: Record<string, unknown>): string | undefined {
+  for (const key of ["submitted_message_id", "messageId", "message_id", "id"]) {
+    const value = data[key];
+    if (typeof value === "string" && value) return value;
+  }
+  return undefined;
+}
+
+const vartalaapProvider = (apiKey: string, userName: string): NotificationProvider => ({
+  async send(to, template, kind) {
     try {
-      const res = await fetch(`https://graph.facebook.com/${graphVersion}/${phoneNumberId}/messages`, {
+      const res = await fetch(VARTALAAP_SEND_URL, {
         method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messaging_product: "whatsapp",
-          to,
-          type: "template",
-          template: {
-            name: template.name,
-            language: { code: language },
-            components: [{ type: "body", parameters: template.params.map((text) => ({ type: "text", text })) }],
-          },
+          apiKey,
+          campaignName: template.name,
+          destination: `+${to}`,
+          userName,
+          templateParams: template.params,
+          source: vartalaapSource(kind),
+          media: [],
+          buttons: [],
+          carouselCards: [],
+          location: [],
+          limitedTimeOffer: [],
         }),
         // A hung request would hold the row in "sending" until the 5-minute
         // reclaim; give up and retry instead (AUDIT 2026-11 REL-002).
         signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       });
+      const text = (await res.text()).replaceAll(apiKey, "***").slice(0, 300);
       if (!res.ok) {
-        const text = (await res.text()).slice(0, 300);
-        console.error(`[whatsapp] Meta error ${res.status} for ${maskPhone(to)}: ${text}`);
-        return { outcome: "error", detail: `meta_${res.status}: ${text}` };
+        console.error(`[whatsapp] Vartalaap error ${res.status} for ${maskPhone(to)}: ${text}`);
+        return { outcome: "error", detail: `vartalaap_${res.status}: ${text}` };
       }
-      const data = (await res.json()) as { messages?: Array<{ id?: string }> };
-      return { outcome: "sent", detail: data.messages?.[0]?.id };
+      let data: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (parsed && typeof parsed === "object") data = parsed as Record<string, unknown>;
+      } catch {
+        // Not JSON: a 2xx still means accepted.
+      }
+      // Vartalaap can answer 200 and still refuse the message.
+      if (data.success === false || data.success === "false") {
+        console.error(`[whatsapp] Vartalaap refused ${template.name} for ${maskPhone(to)}: ${text}`);
+        return { outcome: "error", detail: `vartalaap_rejected: ${text}` };
+      }
+      return { outcome: "sent", detail: vartalaapMessageId(data) };
     } catch (err) {
       console.error(`[whatsapp] Network error for ${maskPhone(to)}:`, err);
       return { outcome: "error", detail: `network_error: ${String(err).slice(0, 200)}` };
@@ -362,10 +493,9 @@ const logProvider: NotificationProvider = {
 function providerFromEnv(): NotificationProvider | { skip: string } {
   if (process.env.WHATSAPP_NOTIFICATIONS_ENABLED === "false") return { skip: "notifications_disabled" };
   if (process.env.WHATSAPP_PROVIDER === "log") return logProvider;
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-  if (!phoneNumberId || !accessToken) return { skip: "not_configured" };
-  return metaCloudProvider(phoneNumberId, accessToken);
+  const apiKey = process.env.VARTALAAP_API_KEY;
+  if (!apiKey) return { skip: "not_configured" };
+  return vartalaapProvider(apiKey, process.env.VARTALAAP_USER_NAME || "MarketingZilla");
 }
 
 /**
@@ -376,15 +506,36 @@ export function templateFor(kind: Kind, payload: Payload): { name: string; param
   if (kind === "player_sold") {
     const p = payload as SoldPayload;
     return {
-      name: process.env.WHATSAPP_TEMPLATE_NAME ?? "player_sold",
-      params: [p.playerName, p.tournamentName, p.teamName, p.ownerName, p.captainName?.trim() || "—", formatRupees(p.soldPrice)],
+      name: process.env.WHATSAPP_TEMPLATE_NAME ?? "player_sold_v2",
+      // The template writes "₹{{5}}", so the price goes without the sign.
+      params: [
+        p.playerName,
+        p.teamName,
+        p.ownerName,
+        p.captainName?.trim() || "—",
+        formatRupees(p.soldPrice).replace(/^₹/, ""),
+        p.link ?? appUrl(),
+      ],
     };
   }
-  const name =
-    kind === "registration_received"
-      ? (process.env.WHATSAPP_TEMPLATE_REGISTERED ?? "registration_received")
-      : (process.env.WHATSAPP_TEMPLATE_APPROVED ?? "registration_approved");
-  return { name, params: [payload.playerName, payload.tournamentName] };
+  if (kind === "auction_reminder") {
+    const p = payload as RegistrationPayload;
+    return {
+      name: process.env.WHATSAPP_TEMPLATE_REMINDER ?? "auction_reminder",
+      params: [p.tournamentName, p.playerName, p.auctionAt === undefined ? "Today" : formatAuctionClock(p.auctionAt), p.link ?? appUrl()],
+    };
+  }
+  if (kind === "registration_received") {
+    return {
+      name: process.env.WHATSAPP_TEMPLATE_REGISTERED ?? "registration_received_v2",
+      params: [payload.tournamentName, payload.playerName],
+    };
+  }
+  const p = payload as RegistrationPayload;
+  return {
+    name: process.env.WHATSAPP_TEMPLATE_APPROVED ?? "registration_approved_v2",
+    params: [p.tournamentName, p.playerName, formatAuctionTime(p.auctionAt), p.link ?? appUrl()],
+  };
 }
 
 /** Send one outbox row. Never throws. */
@@ -393,7 +544,7 @@ async function sendOne(kind: Kind, payload: Payload): Promise<SendResult> {
   if ("skip" in provider) return { outcome: "skipped", detail: provider.skip };
   const e164 = toE164(payload.phoneNumber, defaultCountryCode());
   if (!e164) return { outcome: "skipped", detail: "invalid_phone" };
-  return await provider.send(e164, templateFor(kind, payload));
+  return await provider.send(e164, templateFor(kind, payload), kind);
 }
 
 /**
@@ -421,42 +572,6 @@ export const processQueue = internalAction({
       claimed.length === BATCH_SIZE || !(await ctx.runMutation(internal.notifications.finishRun, { runId })).done;
     if (more) await ctx.scheduler.runAfter(NOTIFY_BATCH_INTERVAL_MS, internal.notifications.processQueue, { runId });
     return { processed: claimed.length };
-  },
-});
-
-/**
- * Delivery receipts from the webhook. "delivered" and "read" mark the row
- * delivered; a late "failed" (Meta accepted, then couldn't deliver) marks it
- * failed so the organiser can resend. Never moves a row backwards.
- */
-export const applyStatuses = internalMutation({
-  args: { statuses: v.array(v.object({ id: v.string(), status: v.string(), error: v.optional(v.string()) })) },
-  handler: async (ctx, args) => {
-    for (const s of args.statuses) {
-      const row = await ctx.db
-        .query("notifications")
-        .withIndex("by_messageId", (q) => q.eq("messageId", s.id))
-        .first();
-      if (!row) continue;
-      if ((s.status === "delivered" || s.status === "read") && row.status === "sent") {
-        await ctx.db.patch(row._id, { status: "delivered", deliveredAt: Date.now() });
-      } else if (s.status === "failed" && (row.status === "sent" || row.status === "delivered")) {
-        await ctx.db.patch(row._id, { status: "failed", lastError: `meta_status: ${s.error ?? "failed"}`.slice(0, 300) });
-      }
-    }
-  },
-});
-
-/** A STOP (opt out) or START (opt back in) reply from a number we message. */
-export const setOptOut = internalMutation({
-  args: { phone: v.string(), optedOut: v.boolean() },
-  handler: async (ctx, args) => {
-    const existing = await ctx.db
-      .query("whatsappOptOuts")
-      .withIndex("by_phone", (q) => q.eq("phone", args.phone))
-      .first();
-    if (args.optedOut && !existing) await ctx.db.insert("whatsappOptOuts", { phone: args.phone, at: Date.now() });
-    if (!args.optedOut && existing) await ctx.db.delete(existing._id);
   },
 });
 

@@ -339,6 +339,38 @@ describe("registration fee switch", () => {
   });
 });
 
+describe("auction date and time", () => {
+  const AT = Date.UTC(2027, 0, 10, 13, 30);
+
+  test("owners set and clear it; each change is audited", async () => {
+    const t = convexTest(schema, modules);
+    const fx = await setup(t);
+    const asOwner = t.withIdentity(OWNER);
+    await asOwner.mutation(api.tournaments.setAuctionTime, { tournamentId: fx.tournamentId, auctionAt: AT });
+    expect((await t.run((ctx) => ctx.db.get(fx.tournamentId)))?.auctionAt).toBe(AT);
+    await asOwner.mutation(api.tournaments.setAuctionTime, { tournamentId: fx.tournamentId, auctionAt: null });
+    expect((await t.run((ctx) => ctx.db.get(fx.tournamentId)))?.auctionAt).toBeUndefined();
+    const logs = await t.run((ctx) => ctx.db.query("auditLogs").collect());
+    expect(logs.filter((l) => l.action === "set_auction_time").map((l) => l.newData)).toEqual([
+      { auctionAt: AT },
+      { auctionAt: null },
+    ]);
+  });
+
+  test("registrars can't set it; a bad time or a completed tournament is refused", async () => {
+    const t = convexTest(schema, modules);
+    const fx = await setup(t);
+    await expect(
+      t.withIdentity(REGISTRAR).mutation(api.tournaments.setAuctionTime, { tournamentId: fx.tournamentId, auctionAt: AT }),
+    ).rejects.toThrow(NO_ACCESS);
+    const asOwner = t.withIdentity(OWNER);
+    await expect(asOwner.mutation(api.tournaments.setAuctionTime, { tournamentId: fx.tournamentId, auctionAt: -1 })).rejects.toThrow(ConvexError);
+    await expect(asOwner.mutation(api.tournaments.setAuctionTime, { tournamentId: fx.tournamentId, auctionAt: 1.5 })).rejects.toThrow(ConvexError);
+    await t.run((ctx) => ctx.db.patch(fx.tournamentId, { status: "completed" }));
+    await expect(asOwner.mutation(api.tournaments.setAuctionTime, { tournamentId: fx.tournamentId, auctionAt: AT })).rejects.toThrow(/completed/);
+  });
+});
+
 describe("organisation logo", () => {
   test("owners set and remove it; the public form shows it", async () => {
     const t = convexTest(schema, modules);
