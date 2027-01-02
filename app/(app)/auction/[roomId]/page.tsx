@@ -45,6 +45,7 @@ import { CoupleDetails } from '@/components/players/CoupleDetails';
 import { PlayerPhotos } from '@/components/players/PlayerPhotos';
 import { isCoupleFormat } from '@/lib/couple';
 import { createReleaseTimer } from '@/lib/releaseTimer';
+import { TitleSponsorBadge } from '@/components/auction/TitleSponsorBadge';
 
 // Lazy-load heavy components that are only used conditionally
 const PlayerResultPopup = dynamic(() => import('@/components/auction/PlayerResultPopup').then(m => ({ default: m.PlayerResultPopup })), { ssr: false });
@@ -123,6 +124,13 @@ export default function AuctionPage({ params }: AuctionPageProps) {
           ...(isConsole ? {} : { includeSoldPlayers: false }),
         }
       : 'skip'
+  );
+
+  // Sponsors, for the title sponsor in the header: identity-free and shared by
+  // every viewer (tournaments:getBranding), never re-sent during the auction.
+  const branding = useQuery(
+    api.tournaments.getBranding,
+    liveData ? { tournamentId: liveData.auctionRoom.tournamentId } : 'skip'
   );
 
   // Couple tournaments: solos nobody merged yet. They are never drawn and keep
@@ -938,6 +946,11 @@ export default function AuctionPage({ params }: AuctionPageProps) {
                   {auctionRoom.status === 'paused' && 'Auction Paused'}
                 </p>
               </div>
+              {/* Title sponsor: viewers always; the console from lg up, where its controls leave room. */}
+              <TitleSponsorBadge
+                sponsors={branding?.sponsors}
+                className={isConsole ? 'hidden lg:flex' : undefined}
+              />
               {isConsole && (
                 <ReconciliationBadge tournamentId={auctionRoom.tournamentId} />
               )}

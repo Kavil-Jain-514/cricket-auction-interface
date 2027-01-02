@@ -20,7 +20,7 @@ interface TeamData {
   groupLabel?: string; // e.g. "Group A (A1)" — only set once the draw is locked
   // From the registration form: organisation logo in the header, sponsors under the squad.
   organizationLogoUrl?: string;
-  sponsors?: Array<{ name: string; logoUrl?: string }>;
+  sponsors?: Array<{ name: string; type?: string; logoUrl?: string }>;
   // Couple tournament: Gender and Rank columns replace Jersey Name,
   // and each couple's female member gets a line under the row.
   couple?: boolean;
@@ -418,7 +418,7 @@ export async function generateTeamPdf(rawTeam: TeamData): Promise<void> {
 
   // Sponsors under the squad (on a new page if they don't fit above the footer)
   const contentWidth = pageWidth - margin * 2;
-  const sponsorsHeight = sponsorGridHeight(branding.sponsors.length, contentWidth, SPONSOR_LAYOUT);
+  const sponsorsHeight = sponsorGridHeight(branding.sponsors, contentWidth, SPONSOR_LAYOUT);
   if (sponsorsHeight > 0) {
     y += 4;
     if (y + sponsorsHeight > 265) {
