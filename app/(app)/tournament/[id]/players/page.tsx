@@ -443,7 +443,7 @@ export default function PlayersPage({ params }: { params: Promise<{ id: string }
       const playerPages = Math.ceil(cells.length / cardsPerPage);
 
       // Sponsors go under the last page's cards if they fit, else on a page of their own.
-      const sponsorsHeight = sponsorGridHeight(branding.sponsors.length, contentWidth, PDF_SPONSOR_LAYOUT);
+      const sponsorsHeight = sponsorGridHeight(branding.sponsors, contentWidth, PDF_SPONSOR_LAYOUT);
       const lastPageRows = Math.ceil((cells.length - (playerPages - 1) * cardsPerPage) / cols);
       const lastPageBottom = headerHeight + lastPageRows * (cardHeight + rowGap);
       const sponsorsOnLastPage = sponsorsHeight > 0 && lastPageBottom + 4 + sponsorsHeight <= pageHeight - margin;

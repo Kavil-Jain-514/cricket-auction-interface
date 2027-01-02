@@ -408,6 +408,36 @@ describe("stageFit — fills the window with no gap", () => {
   });
 });
 
+describe("OverlayStage — title sponsor", () => {
+  const sponsors = [
+    ...["a", "b", "c", "d", "e", "f", "g"].map((name) => ({ name })),
+    { name: "Acme Steel", type: "Title Sponsor", logoUrl: "https://res.cloudinary.com/demo/image/upload/acme.png" },
+  ];
+
+  test("sits first in the sponsor strip in a larger gold-framed tile, outside the rotation", () => {
+    const html = renderToString(<OverlayStage {...stageView} tournament={{ name: "Test Cup", sponsors }} />);
+    const strip = html.indexOf("data-sponsor-strip");
+    const featured = html.indexOf("data-title-sponsor");
+    expect(featured).toBeGreaterThan(strip);
+    expect(featured).toBeLessThan(html.indexOf('title="a"'));
+    expect(html).toContain("Title Sponsor");
+    // The other 7 rotate 6 at a time; the title sponsor is always on screen.
+    expect(html).toContain('title="f"');
+    expect(html).not.toContain('title="g"');
+  });
+
+  test("shows on the auction-complete screen too", () => {
+    const html = renderToString(<OverlayStage {...stageView} status="completed" tournament={{ name: "Test Cup", sponsors }} />);
+    expect(html).toContain("data-auction-complete");
+    expect(html).toContain("data-title-sponsor");
+  });
+
+  test("no title sponsor: no featured tile", () => {
+    const html = renderToString(<OverlayStage {...stageView} tournament={{ name: "Test Cup", sponsors: [{ name: "a" }] }} />);
+    expect(html).not.toContain("data-title-sponsor");
+  });
+});
+
 describe("sponsorPage — sponsors rotate in groups", () => {
   const names = ["a", "b", "c", "d", "e", "f", "g", "h"];
   test("a group per page, wrapping round", () => {

@@ -42,7 +42,7 @@ export interface TeamSheetData {
   tournamentName?: string;
   tournamentLogoUrl?: string;
   organizationLogoUrl?: string;
-  sponsors?: Array<{ name: string; logoUrl?: string }>;
+  sponsors?: Array<{ name: string; type?: string; logoUrl?: string }>;
   entries: TeamSheetEntry[];
   /** Couple tournament: the count reads "entries" (a couple is one). */
   couple?: boolean;
@@ -393,7 +393,7 @@ export async function generateTeamSheetPdf(raw: TeamSheetData): Promise<void> {
   // OVERFLOW_LAYOUT over several pages.
   const emptyH = data.entries.length === 0 ? 10 : 0;
   const sponsorsAt = (L: Layout) => {
-    const h = sponsorGridHeight(branding.sponsors.length, width, L.sponsors);
+    const h = sponsorGridHeight(branding.sponsors, width, L.sponsors);
     return h > 0 ? h + 2 : 0;
   };
   const heightAt = (k: number, cols: number) => {

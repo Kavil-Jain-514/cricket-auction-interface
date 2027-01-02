@@ -422,7 +422,7 @@ export function TournamentSettingsModal({
 
           <section>
             <div className="mb-3 flex items-center justify-between gap-2">
-              <SectionHeading icon={Megaphone} title="Sponsors" hint="shown on the registration form" />
+              <SectionHeading icon={Megaphone} title="Sponsors" hint="registration form, auction screen and PDFs" />
               <Button
                 type="button"
                 size="sm"
@@ -434,6 +434,9 @@ export function TournamentSettingsModal({
                 <Plus className="h-4 w-4" /> Add
               </Button>
             </div>
+            <p className="-mt-1 mb-2 text-xs text-slate-400">
+              Set a sponsor&apos;s type to <span className="font-semibold text-amber-300">Title Sponsor</span> to show it first and largest, in gold, everywhere.
+            </p>
             {sponsors.length === 0 ? (
               <p className="rounded-lg border border-dashed border-slate-700 p-3 text-center text-xs text-slate-500">No sponsors yet.</p>
             ) : (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitContain, fitTitleLines, sponsorColumns, sponsorGridHeight, truncateToWidth } from "./pdfBranding";
+import { fitContain, fitTitleLines, sponsorColumns, sponsorGridHeight, TITLE_TILE_SCALE, truncateToWidth } from "./pdfBranding";
 
 const layout = { tileW: 30, tileH: 18, gap: 4 };
 
@@ -23,10 +23,21 @@ describe("sponsor grid", () => {
     expect(sponsorColumns(10, layout)).toBe(1);
   });
 
+  const plain = (n: number) => Array.from({ length: n }, () => ({ title: false }));
+
   it("is empty with no sponsors and grows by row", () => {
-    expect(sponsorGridHeight(0, 170, layout)).toBe(0);
-    const oneRow = sponsorGridHeight(5, 170, layout);
-    expect(sponsorGridHeight(6, 170, layout)).toBeCloseTo(oneRow + 18 + 4.5 + 4);
+    expect(sponsorGridHeight([], 170, layout)).toBe(0);
+    const oneRow = sponsorGridHeight(plain(5), 170, layout);
+    expect(sponsorGridHeight(plain(6), 170, layout)).toBeCloseTo(oneRow + 18 + 4.5 + 4);
+  });
+
+  it("a title sponsor gets its own labelled row of larger tiles above the rest", () => {
+    const titleOnly = sponsorGridHeight([{ title: true }], 170, layout);
+    // Label, a tile TITLE_TILE_SCALE times the size, and its caption.
+    expect(titleOnly).toBeCloseTo(7 + 18 * TITLE_TILE_SCALE + 4.5);
+    expect(sponsorGridHeight([{ title: true }, ...plain(5)], 170, layout)).toBeCloseTo(
+      titleOnly + layout.gap + sponsorGridHeight(plain(5), 170, layout),
+    );
   });
 });
 
