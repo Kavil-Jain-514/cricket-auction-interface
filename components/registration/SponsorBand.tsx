@@ -36,6 +36,8 @@ function monogram(name: string): string {
 export function SponsorBand({ sponsors }: { sponsors: Sponsor[] }) {
   if (sponsors.length === 0) return null;
   const { title, others } = splitTitleSponsors(sponsors);
+  // One sponsor (besides any title sponsor) sits centred, not at the start of a row.
+  const single = others.length === 1;
   return (
     <section aria-label="Sponsors" className="border-t border-white/10 bg-black/20 px-4 py-4 sm:px-5">
       {title.map((s, i) => (
@@ -43,15 +45,22 @@ export function SponsorBand({ sponsors }: { sponsors: Sponsor[] }) {
       ))}
       {others.length > 0 && (
         <>
-          <h2 className={`mb-3 text-center text-xs font-semibold uppercase tracking-widest text-slate-400 sm:text-left ${title.length > 0 ? 'mt-4' : ''}`}>
+          <h2 className={`mb-3 text-center text-xs font-semibold uppercase tracking-widest text-slate-400 ${single ? '' : 'sm:text-left'} ${title.length > 0 ? 'mt-4' : ''}`}>
             Supported by
           </h2>
-          <ul className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:thin] sm:mx-0 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] sm:overflow-visible sm:px-0">
+          <ul
+            data-single-sponsor={single ? '' : undefined}
+            className={
+              single
+                ? 'flex justify-center'
+                : '-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:thin] sm:mx-0 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] sm:overflow-visible sm:px-0'
+            }
+          >
             {others.map((s, i) => {
               const name = s.name.trim();
               const type = s.type?.trim();
               return (
-                <li key={`${i}-${name}`} className="w-40 shrink-0 snap-start sm:w-auto">
+                <li key={`${i}-${name}`} className={single ? 'w-48 sm:w-64' : 'w-40 shrink-0 snap-start sm:w-auto'}>
                   {type && (
                     <p title={type} className="mb-1.5 truncate px-1 text-center text-[11px] font-semibold uppercase tracking-wider text-blue-300 sm:text-xs">
                       {type}
