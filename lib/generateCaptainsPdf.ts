@@ -40,7 +40,7 @@ export interface CaptainsPdfInput {
     name?: string;
     logoUrl?: string;
     organizationLogoUrl?: string;
-    sponsors?: Array<{ name: string; logoUrl?: string }>;
+    sponsors?: Array<{ name: string; type?: string; logoUrl?: string }>;
   };
   entries: CaptainPdfEntry[];
 }
@@ -231,7 +231,7 @@ export async function generateCaptainsPdf({ tournament, entries: rawEntries }: C
 
   const perPage = cols * rows;
   const cardPages = Math.max(1, Math.ceil(entries.length / perPage));
-  const sponsorsHeight = sponsorGridHeight(branding.sponsors.length, contentWidth, SPONSOR_LAYOUT);
+  const sponsorsHeight = sponsorGridHeight(branding.sponsors, contentWidth, SPONSOR_LAYOUT);
   const lastPageRows = Math.ceil((entries.length - (cardPages - 1) * perPage) / cols);
   const lastPageBottom = headerHeight + lastPageRows * (cardHeight + gap);
   const sponsorsOnLastPage = sponsorsHeight > 0 && lastPageBottom + 4 + sponsorsHeight <= pageHeight - margin;

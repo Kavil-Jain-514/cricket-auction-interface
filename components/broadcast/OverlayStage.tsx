@@ -11,6 +11,7 @@ import type { OverlayParams } from '@/lib/overlayParams';
 import type { AuctionProgress } from '@/lib/auctionProgress';
 import { CoupleDetails } from '@/components/players/CoupleDetails';
 import { PlayerPhotos } from '@/components/players/PlayerPhotos';
+import { splitTitleSponsors } from '@/lib/sponsors';
 
 export const STAGE_WIDTH = 1920;
 export const STAGE_HEIGHT = 1080;
@@ -48,6 +49,8 @@ export interface OverlayPlayer {
 
 export interface OverlaySponsor {
   name: string;
+  /** "Title Sponsor" marks the title sponsor (lib/sponsors.ts). */
+  type?: string;
   logoUrl?: string;
 }
 
@@ -194,6 +197,7 @@ function CompleteScreen({ view }: { view: OverlayView }) {
     .sort((a, b) => (b.soldPrice ?? 0) - (a.soldPrice ?? 0))
     .slice(0, TOP_BUYS);
   const bySpend = [...view.teams].sort((a, b) => b.purseSpent - a.purseSpent);
+  const titleSponsor = splitTitleSponsors(view.tournament?.sponsors ?? []).title[0];
   const columns = bySpend.length <= 6 ? 1 : bySpend.length <= 14 ? 2 : 3;
   const stats = [
     { label: 'Players Sold', value: view.stats.sold },
@@ -219,6 +223,7 @@ function CompleteScreen({ view }: { view: OverlayView }) {
             <h1 className="text-6xl font-extrabold uppercase">Auction Complete</h1>
             <p className={`text-3xl font-semibold truncate ${t.muted}`}>{view.tournament?.name}</p>
           </div>
+          {titleSponsor && <OverlayTitleSponsor sponsor={titleSponsor} size="md" />}
         </div>
         <dl className="flex gap-4">
           {stats.map((stat) => (
@@ -339,32 +344,67 @@ function useRotatingPage(count: number, perPage: number, ms: number): number {
 /** "Supported by" above the sponsors' logos on white tiles, bottom-centre of the stage. */
 function SponsorStrip({ view }: { view: OverlayView }) {
   const t = THEMES[view.theme];
-  const sponsors = view.tournament?.sponsors ?? [];
-  const page = useRotatingPage(sponsors.length, SPONSORS_PER_PAGE, SPONSOR_ROTATE_MS);
-  if (sponsors.length === 0) return null;
-  const shown = sponsorPage(sponsors, page, SPONSORS_PER_PAGE);
+  const { title, others } = splitTitleSponsors(view.tournament?.sponsors ?? []);
+  // Only the others rotate: the title sponsor stays on screen.
+  const page = useRotatingPage(others.length, SPONSORS_PER_PAGE, SPONSOR_ROTATE_MS);
+  if (title.length === 0 && others.length === 0) return null;
+  const shown = sponsorPage(others, page, SPONSORS_PER_PAGE);
   return (
     <div
-      className={`col-start-2 justify-self-center flex flex-col items-center gap-2 rounded-2xl px-5 pt-2 pb-4 ${t.panel}`}
+      className={`col-start-2 justify-self-center flex items-end gap-5 rounded-2xl px-5 pt-2 pb-4 ${t.panel}`}
       data-sponsor-strip
     >
-      <span className={`text-base font-semibold uppercase tracking-widest ${t.muted}`}>Supported by</span>
-      <ul className="flex items-center justify-center gap-4">
-        {shown.map((sponsor, i) => (
-          <li
-            key={`${i}-${sponsor.name}`}
-            title={sponsor.name}
-            className="flex h-24 w-52 items-center justify-center rounded-xl bg-white px-4 py-2"
-          >
-            <ImgWithFallback
-              src={sponsor.logoUrl}
-              alt={sponsor.name}
-              className="h-full w-full object-contain"
-              fallback={<span className="line-clamp-2 text-center text-xl font-bold leading-tight text-slate-700">{sponsor.name}</span>}
-            />
-          </li>
-        ))}
-      </ul>
+      {title.map((sponsor, i) => (
+        <OverlayTitleSponsor key={`title-${i}-${sponsor.name}`} sponsor={sponsor} size="lg" />
+      ))}
+      {shown.length > 0 && (
+        <div className="flex flex-col items-center gap-2">
+          <span className={`text-base font-semibold uppercase tracking-widest ${t.muted}`}>Supported by</span>
+          <ul className="flex items-center justify-center gap-4">
+            {shown.map((sponsor, i) => (
+              <li
+                key={`${i}-${sponsor.name}`}
+                title={sponsor.name}
+                className="flex h-24 w-52 items-center justify-center rounded-xl bg-white px-4 py-2"
+              >
+                <ImgWithFallback
+                  src={sponsor.logoUrl}
+                  alt={sponsor.name}
+                  className="h-full w-full object-contain"
+                  fallback={<span className="line-clamp-2 text-center text-xl font-bold leading-tight text-slate-700">{sponsor.name}</span>}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The title sponsor: its type in gold over a white logo tile in a gold frame,
+ * larger than the other sponsors' tiles ("lg" in the strip, "md" on the
+ * auction-complete screen).
+ */
+function OverlayTitleSponsor({ sponsor, size }: { sponsor: OverlaySponsor; size: 'lg' | 'md' }) {
+  const type = sponsor.type?.trim() || 'Title Sponsor';
+  return (
+    <div data-title-sponsor className="flex flex-col items-center gap-2">
+      <span className="text-lg font-extrabold uppercase tracking-[0.2em] text-amber-400">★ {type} ★</span>
+      <div
+        title={sponsor.name}
+        className={`flex items-center justify-center rounded-2xl bg-white ring-4 ring-amber-400 shadow-lg shadow-amber-500/40 ${
+          size === 'lg' ? 'h-32 w-80 px-5 py-3' : 'h-24 w-64 px-4 py-2'
+        }`}
+      >
+        <ImgWithFallback
+          src={sponsor.logoUrl}
+          alt={sponsor.name}
+          className="h-full w-full object-contain"
+          fallback={<span className="line-clamp-2 text-center text-2xl font-extrabold leading-tight text-slate-800">{sponsor.name}</span>}
+        />
+      </div>
     </div>
   );
 }

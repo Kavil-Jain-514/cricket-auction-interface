@@ -7,8 +7,8 @@ const LOGO = "https://res.cloudinary.com/demo/image/upload/acme.png";
 
 describe("SponsorBand", () => {
   test("shows the sponsor type above the logo and the name below it, with the name as alt and title", () => {
-    const html = renderToString(<SponsorBand sponsors={[{ name: "Acme Steel", type: "Title Sponsor", logoUrl: LOGO }]} />);
-    const type = html.indexOf(">Title Sponsor</");
+    const html = renderToString(<SponsorBand sponsors={[{ name: "Acme Steel", type: "Co-Sponsor", logoUrl: LOGO }]} />);
+    const type = html.indexOf(">Co-Sponsor</");
     const caption = html.indexOf(">Acme Steel</");
     expect(type).toBeGreaterThan(-1);
     expect(type).toBeLessThan(html.indexOf("<img"));
@@ -42,6 +42,35 @@ describe("SponsorBand", () => {
     const html = renderToString(<SponsorBand sponsors={[{ name: "Acme Steel", logoUrl: LOGO }]} />);
     expect(html).not.toContain("undefined");
     expect(html.indexOf("<p")).toBeGreaterThan(html.indexOf("<img"));
+  });
+
+  test("the title sponsor comes first in its own large gold-framed tile, before 'Supported by' and the rest", () => {
+    const html = renderToString(
+      <SponsorBand
+        sponsors={[
+          { name: "Sunrise Bakery", type: "Co-Sponsor", logoUrl: LOGO },
+          { name: "Acme Steel", type: "Title Sponsor", logoUrl: LOGO },
+        ]}
+      />,
+    );
+    const featured = html.indexOf("data-title-sponsor");
+    expect(featured).toBeGreaterThan(-1);
+    expect(html.match(/data-title-sponsor/g)).toHaveLength(1);
+    expect(featured).toBeLessThan(html.indexOf(">Acme Steel</"));
+    expect(html.indexOf(">Acme Steel</")).toBeLessThan(html.indexOf("Supported by"));
+    expect(html.indexOf("Supported by")).toBeLessThan(html.indexOf(">Sunrise Bakery</"));
+  });
+
+  test("only a title sponsor: no 'Supported by' heading", () => {
+    const html = renderToString(<SponsorBand sponsors={[{ name: "Acme Steel", type: "Title Sponsor", logoUrl: LOGO }]} />);
+    expect(html).toContain("data-title-sponsor");
+    expect(html).not.toContain("Supported by");
+  });
+
+  test("no title sponsor: no featured tile", () => {
+    const html = renderToString(<SponsorBand sponsors={[{ name: "Acme Steel", type: "Co-Sponsor", logoUrl: LOGO }]} />);
+    expect(html).not.toContain("data-title-sponsor");
+    expect(html).toContain("Supported by");
   });
 
   test("renders nothing without sponsors", () => {
