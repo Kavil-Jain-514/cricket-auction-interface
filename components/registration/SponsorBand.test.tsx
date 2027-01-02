@@ -73,6 +73,26 @@ describe("SponsorBand", () => {
     expect(html).toContain("Supported by");
   });
 
+  test("a single sponsor is centred, with its heading", () => {
+    const html = renderToString(<SponsorBand sponsors={[{ name: "Acme Steel", type: "Co-Sponsor", logoUrl: LOGO }]} />);
+    expect(html).toContain("data-single-sponsor");
+    expect(html).toMatch(/<ul[^>]*class="[^"]*justify-center/);
+    expect(html).not.toContain("sm:text-left");
+  });
+
+  test("a title sponsor plus one other: the other is centred too", () => {
+    const html = renderToString(
+      <SponsorBand sponsors={[{ name: "Acme Steel", type: "Title Sponsor", logoUrl: LOGO }, { name: "Sunrise Bakery", logoUrl: LOGO }]} />,
+    );
+    expect(html).toContain("data-single-sponsor");
+  });
+
+  test("several sponsors keep the swipeable row and grid", () => {
+    const html = renderToString(<SponsorBand sponsors={[{ name: "A", logoUrl: LOGO }, { name: "B", logoUrl: LOGO }]} />);
+    expect(html).not.toContain("data-single-sponsor");
+    expect(html).toContain("sm:grid");
+  });
+
   test("renders nothing without sponsors", () => {
     expect(renderToString(<SponsorBand sponsors={[]} />)).toBe("");
   });
